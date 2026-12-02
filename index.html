@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="tty">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#0c0c0c">
+<meta name="description" content="Minimal terminal-style local music player with a yearly Wrapped">
+<title>tuxtape</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="scan">
+<main id="view"></main>
+<div id="msg"></div>
+<div id="np"><span id="ctl"><a data-a="prev">|&lt;</a><a data-a="toggle" id="tog">&gt;</a><a data-a="next">&gt;|</a></span><span id="now"></span><span id="bar" class="seek"></span><span id="time"></span><span id="flags"></span></div>
+<form id="cli" autocomplete="off"><label id="ps" for="in"></label><input id="in" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="press : to type, / to search, ? for help" aria-label="command"></form>
+<nav id="tabs"></nav>
+<input type="file" id="pick" multiple accept="audio/*,.mp3,.flac,.ogg,.oga,.opus,.m4a,.aac,.wav,.webm" hidden>
+<input type="file" id="pickd" webkitdirectory hidden>
+<audio id="au" preload="auto"></audio>
+<script src="tags.js"></script>
+<script src="db.js"></script>
+<script src="sync.js"></script>
+<script src="wrapped.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
