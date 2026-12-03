@@ -1,26 +1,28 @@
-# tuxtape
+# mount
 
-A small music player for your own files that looks like a terminal. It counts what you listen to and for how long, and from Dec 1 it builds a yearly **Wrapped** in the style of `dmesg`, `ps` and `neofetch`.
+A music player for your own files. Each folder you mount becomes one album with its cover. The cover wall starts in the bottom-right corner, next to your thumb, and grows upward. mount counts what you listen to, and from Dec 1 it shows your year as **uptime**.
 
-**Open:** https://fordpepper.github.io/tuxtape/. You can install it as an app from the browser menu. After the first load it works offline.
+**Open:** https://fordpepper.github.io/mount/. You can install it from the browser menu. After the first load it works offline and loads instantly.
 
 ## Use
-- **Import music:** click `+add`, drop files or a folder onto the page, or type `:add` (`:add -d` imports a whole folder). Files are copied into the browser's private storage.
-- **Keys:** `j`/`k` move, `enter` plays, `space` pauses, `n`/`p` go to the next/previous track, `h`/`l` seek, `/` searches, `:` opens the command line, and `?` or `:help` shows the full manual.
-- **Playlists are directories:** use `mkdir`, `cd`, `cp`, `mv` and `rmdir`. `rm -f` deletes a track.
-- **Liked tracks** are marked as executable (`-rwxr-xr-x` and `*`).
-- **Stats:** `top`, `history`, `wrapped [year]`, `neofetch`. The `[ scrot ]` button saves the Wrapped card as a PNG.
-- **Themes:** `theme tty|phosphor|amber|gruvbox|nord|paper`; `scan off` turns off the scanlines.
+- **Mount a folder:** use the button or drop folders onto the window. Every folder that holds audio becomes an album.
+  - The album cover is `cover`/`folder`/`front.jpg` from the folder, otherwise the art embedded in the files, otherwise a generated cover.
+  - Files dropped without a folder go into an album named after their album tag, or "Singles".
+- **Wall order:** pinned albums come first, then the ones you played last. Long-press or right-click a cover to pin or remove it.
+- **Songs:** tap a song to play its album from there. The heart adds it to Liked songs. There is no shuffle.
+- **Player:** tap the player bar to open the full player. Swipe down, press Esc or use the back button to close it.
+- **Keys:** space plays and pauses, ←/→ seek, `/` searches, Esc goes back.
 
 ## Sync
-The app only goes online when you run `sync`. It keeps everything (audio, likes, playlists and plays) in a private GitHub repo, so every device ends up with the same library:
+Nothing goes online except **Sync now**. Your albums, covers, likes, pins and listening history are kept in a private GitHub repository:
 
-1. Create an empty private repo, for example `you/tuxtape-data`.
-2. At github.com/settings/personal-access-tokens/new, create a fine-grained token with access to only that repo and the **Contents: read and write** permission.
-3. In the app, run `:export GH_REPO=you/tuxtape-data`, then `:export GH_TOKEN=github_pat_…`, then `:sync`.
-4. Do the same on every device. `:hostname phone` sets the name shown for that device in the Wrapped.
+1. Create an empty private repository.
+2. Create a fine-grained token with access to only that repository and the permission **Contents: read and write**.
+3. Enter both under Settings → GitHub repository, then tap **Sync now**.
+4. Under Settings → Keyring, tap **Export keyring**. You get one `mount.keyring` file, locked with your password (AES-GCM, PBKDF2 600k).
+5. On your other devices, tap **Import keyring**, enter the password, and they sync.
 
-Each device writes only its own play log (`plays/<device>/<year>.jsonl`). Audio files are content-addressed (`audio/<sha256>.<ext>`), and `meta.json` is merged record by record. Files over 100 MB (GitHub's limit) stay on the device they were added on.
+Each device writes only its own play log, so listening history never conflicts. Files over 100 MB (GitHub's limit) stay on the device they were added on.
 
 ## Files
-Plain HTML, CSS and JS with no build step and no dependencies: `tags.js` (ID3/FLAC/Ogg/MP4 tag reader), `db.js` (IndexedDB + OPFS), `sync.js`, `wrapped.js`, `app.js`, and `sw.js` (offline cache). Bump `V` in `sw.js` when you change files.
+Plain HTML, CSS and JS with no build step: `tags.js` (ID3/FLAC/Ogg/MP4 tags), `db.js` (IndexedDB + OPFS), `sync.js`, `keyring.js`, `stats.js`, `uptime.js`, `app.js`, and `sw.js` (offline cache; bump `V` when files change). The font is Red Hat Display (OFL, see `fonts/OFL.txt`).

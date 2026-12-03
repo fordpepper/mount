@@ -1,6 +1,6 @@
-// Offline-first shell. The page itself never hits the network except during `sync`.
-const V = 'tuxtape-1.0.0';
-const FILES = ['./', 'index.html', 'style.css', 'app.js', 'db.js', 'tags.js', 'sync.js', 'wrapped.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
+// Offline-first shell. The app itself only goes online during Sync now.
+const V = 'mount-2.0.0';
+const FILES = ['./', 'index.html', 'style.css', 'app.js', 'db.js', 'tags.js', 'keyring.js', 'sync.js', 'stats.js', 'uptime.js', 'fonts/redhat-display.woff2', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
 self.oninstall = e => e.waitUntil(caches.open(V).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
 self.onactivate = e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 self.onfetch = e => {

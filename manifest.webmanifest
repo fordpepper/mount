@@ -1,12 +1,12 @@
 {
-  "name": "tuxtape",
-  "short_name": "tuxtape",
-  "description": "Minimal terminal-style local music player with a yearly Wrapped",
+  "name": "mount",
+  "short_name": "mount",
+  "description": "Your own music, one folder per album.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#0c0c0c",
-  "theme_color": "#0c0c0c",
+  "background_color": "#E8EAED",
+  "theme_color": "#E8EAED",
   "icons": [
     { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" },
     { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
