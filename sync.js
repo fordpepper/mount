@@ -2,6 +2,7 @@
 // GitHub sync. Repo layout:
 //   audio/<sha256>.<ext>          content-addressed audio, never conflicts
 //   covers/<album>-320.jpg|-800   album covers
+//   covers/t<hash>-320.jpg|-800   songs' own covers (embedded art), shared by every song with the same picture
 //   meta.json                     tracks, albums, devices; merged per record, newest mtime wins
 //   plays/<device>/<year>.jsonl   each device only writes its own files
 const Sync = (() => {
@@ -34,7 +35,7 @@ const Sync = (() => {
   const metaJSON = () => JSON.stringify({ v: 1, tracks: sorted(S.tracks), albums: sorted(S.albums), devs: sorted(new Map(Object.entries(S.devs))) });
   const coverNames = a => a.cover ? [a.id + '-320.jpg', a.id + '-800.jpg'] : [];
 
-  async function once(say) {
+  async function once(say, hooks) {
     say('Connecting to GitHub');
     const br = (await gh('')).default_branch;
     let head;
@@ -89,17 +90,21 @@ const Sync = (() => {
 
     // 3. files down / up
     const liveT = [...S.tracks.values()].filter(t => !t.deleted), liveA = [...S.albums.values()].filter(a => !a.deleted);
-    const want = [...liveA.flatMap(a => coverNames(a).map(n => ['covers', n, a.name])), ...liveT.map(t => ['audio', t.id + '.' + t.ext, t.title])];
+    const arts = new Map(); for (const t of liveT) if (t.art) arts.set(t.art, t.title);
+    const want = [...liveA.flatMap(a => coverNames(a).map(n => ['covers', n, a.name])), ...[...arts].flatMap(([h, l]) => [320, 800].map(z => ['covers', `t${h}-${z}.jpg`, l])),
+      ...liveT.map(t => ['audio', t.id + '.' + t.ext, t.title])];
     const have = { audio: await DB.names('audio'), covers: await DB.names('covers') };
     const down = want.filter(([d, n]) => !have[d].has(n) && remote.has(d + '/' + n));
-    let bad = 0, songs = 0;
+    let bad = 0, songs = 0, pics = 0;
     for (const [k, [d, n, label]] of down.entries()) {
+      if (d === 'audio' && pics) { pics = 0; await hooks?.covers?.(); } // covers come first, and show before the songs arrive
       const e = remote.get(d + '/' + n), r = await gh(`/git/blobs/${e.sha}`, {}, 1);
       let got = 0;
       const tag = `Downloading ${k + 1} of ${down.length}: ${label}`;
       say(tag, k / down.length);
       await DB.write(n, r.body.pipeThrough(new TransformStream({ transform(c, ctl) { got += c.length; ctl.enqueue(c); say(tag, (k + got / e.size) / down.length); } })), d);
       if ((await DB.file(n, d)).size !== e.size) { bad++; await DB.remove(n, d); continue; }
+      if (d === 'covers') { S.cov.add(n); pics++; }
       if (d === 'audio') songs++;
       changed = true;
     }
@@ -115,6 +120,7 @@ const Sync = (() => {
     }
     for (const t of S.tracks.values()) if (t.deleted && remote.has('audio/' + t.id + '.' + t.ext)) entries.push({ path: 'audio/' + t.id + '.' + t.ext, mode: '100644', type: 'blob', sha: null });
     for (const a of S.albums.values()) if (a.deleted) for (const n of [a.id + '-320.jpg', a.id + '-800.jpg']) if (remote.has('covers/' + n)) entries.push({ path: 'covers/' + n, mode: '100644', type: 'blob', sha: null });
+    for (const p of remote.keys()) { const h = p.match(/^covers\/t([0-9a-f]+)-\d+\.jpg$/)?.[1]; if (h && !arts.has(h)) entries.push({ path: p, mode: '100644', type: 'blob', sha: null }); }
 
     // 4. meta + commit
     const meta = metaJSON(), msha = await gitsha(enc.encode(meta));
@@ -133,9 +139,9 @@ const Sync = (() => {
     return { down: songs, up: sent, bad, changed };
   }
 
-  async function run(say) {
+  async function run(say, hooks) {
     for (let i = 0; ; i++) {
-      try { return await once(say); }
+      try { return await once(say, hooks); }
       catch (e) { if (e.status !== 422 || i > 2) throw e; say('Library changed on another device, merging again'); }
     }
   }
