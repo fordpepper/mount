@@ -26,5 +26,7 @@ function yearStats(Y) {
     peak: hours.indexOf(Math.max(...hours)), month: mon.indexOf(Math.max(...mon)),
     skip: [...skip.values()].sort((x, y) => y.n - x.n)[0] || null,
     first: S.tracks.get(P.find(counted)?.t || P[0].t),
+    // the song you played most by an artist, for their card
+    artSong: k => [...tr.values()].filter(v => S.tracks.get(v.k).artist === k).sort((x, y) => y.ms - x.ms)[0]?.k,
   };
 }

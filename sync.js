@@ -97,8 +97,8 @@ const Sync = (() => {
       const e = remote.get(d + '/' + n), r = await gh(`/git/blobs/${e.sha}`, {}, 1);
       let got = 0;
       const tag = `Downloading ${k + 1} of ${down.length}: ${label}`;
-      say(tag, 0);
-      await DB.write(n, r.body.pipeThrough(new TransformStream({ transform(c, ctl) { got += c.length; ctl.enqueue(c); say(tag, got / e.size); } })), d);
+      say(tag, k / down.length);
+      await DB.write(n, r.body.pipeThrough(new TransformStream({ transform(c, ctl) { got += c.length; ctl.enqueue(c); say(tag, (k + got / e.size) / down.length); } })), d);
       if ((await DB.file(n, d)).size !== e.size) { bad++; await DB.remove(n, d); continue; }
       if (d === 'audio') songs++;
       changed = true;

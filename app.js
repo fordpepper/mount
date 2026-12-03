@@ -1,5 +1,5 @@
 'use strict';
-const VER = '2.1.0';
+const VER = '2.2.0';
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
@@ -47,6 +47,10 @@ function hsl2hex(h, s, l) {
 }
 const lum = h => { const [r, g, b] = [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255).map(c => c <= .03928 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4); return .2126 * r + .7152 * g + .0722 * b; };
 const onTint = h => lum(h) > .36 ? '#15171C' : '#FFFFFF';
+// second gradient colour when a cover gave only one: the tint, a little deeper (or lighter, for light tints)
+const shade = (h, f = .32) => { const k = onTint(h) === '#FFFFFF' ? 0 : 255; return '#' + [1, 3, 5].map(i => Math.round(parseInt(h.slice(i, i + 2), 16) * (1 - f) + k * f).toString(16).padStart(2, '0')).join(''); };
+const albumPal = a => a?.tint ? [a.tint, a.tint2 || shade(a.tint)] : null;
+const songPal = t => t?.art && t.tint ? [t.tint, t.tint2 || shade(t.tint)] : albumPal(albumOf(t?.id));
 function cover(a, size, cls = '') {
   if (a?.cover) { const n = `${a.id}-${size}.jpg`; return `<img class="cv ${cls}" data-cv="${n}" src="${S.urls.get(n) || ''}" alt="" draggable="false">`; }
   return `<div class="cv gen ${cls}" style="--g:${a ? a.tint : '#5D636E'}"><span>${esc(a?.name || '')}</span></div>`;
@@ -56,7 +60,6 @@ function songCover(t, size, cls = '') {
   if (t?.art) { const n = `t${t.art}-${size}.jpg`; return `<img class="cv ${cls}" data-cv="${n}" src="${S.urls.get(n) || ''}" alt="" draggable="false">`; }
   return cover(albumOf(t?.id), size, cls);
 }
-const tintOf = t => t?.art && t.tint || albumOf(t?.id)?.tint;
 function hydrate(root) {
   for (const img of $$('img[data-cv]', root)) if (!img.getAttribute('src')) url(img.dataset.cv).then(u => { if (u) img.src = u; });
 }
@@ -75,6 +78,8 @@ function fade(els, show, dy = 14) {
   const kf = reduce.matches ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 0, transform: `translateY(${dy}px)` }, { opacity: 1, transform: 'none' }];
   return [].concat(els).filter(Boolean).map(el => anim(el, show ? kf : kf.slice().reverse()));
 }
+// drop finished or running animations so a finger can take over (their end state equals the element's own style)
+const still = (...els) => els.forEach(el => el?.getAnimations().forEach(a => a.cancel()));
 const done = list => Promise.all(list.flat().filter(Boolean).map(a => a.finished.catch(() => {})));
 const visibleRect = el => { if (!el) return null; const r = el.getBoundingClientRect(), v = $('#stage').getBoundingClientRect(); return r.bottom > v.top && r.top < v.bottom && r.width ? r : null; };
 
@@ -92,7 +97,7 @@ function wallHTML() {
     <div class="acts"><button class="btn pri" data-act="mount">${ico('folder')}Mount a folder</button>${synced() ? '' : `<button class="btn" data-act="kimport">Import keyring</button>`}</div>
     <p class="hint">${synced() ? 'Or tap sync to bring in the music from your other devices.' : 'Already using mount on another device? Import its keyring.'}</p></div>`;
   return `<div class="wall-in">${uptimeTile()}${L.map(a => `<button class="tile" data-a="${a.id}" aria-label="${esc(a.name)} by ${esc(a.artist)}">
-    <div class="cvw" style="--g:${a.tint}">${cover(a, 320)}${a.pinned ? `<span class="badge">${ico('pin')}</span>` : ''}</div>
+    <div class="cvw" style="--g:${a.tint}">${cover(a, 320)}${a.pinned ? `<span class="badge">${ico('pin-on')}</span>` : ''}</div>
     <div class="tt">${esc(a.name)}</div><div class="ta">${esc(a.artist)}</div></button>`).join('')}
     <button class="tile add-tile" data-act="mount"><div class="cvw"><div class="cv addc">${ico('folder')}</div></div><div class="tt">Mount a folder</div><div class="ta">Each folder is one album</div></button></div>`;
 }
@@ -127,7 +132,7 @@ function pageHTML(p) {
     const a = S.albums.get(p.id), ts = albumTracks(a), yr = ts.map(t => t.year).filter(Boolean).sort().pop();
     S.list = ts.map(t => t.id);
     return head(cover(a, 800), esc(a.name), esc(a.artist), `${ts.length} song${ts.length === 1 ? '' : 's'}, ${total(ts)}${yr ? ', ' + esc(yr) : ''}`,
-      `${playBtn()}<button class="ib${a.pinned ? ' on' : ''}" data-act="pin" aria-label="${a.pinned ? 'Unpin' : 'Pin to corner'}">${ico('pin')}</button><button class="ib rm" data-act="remove" aria-label="Remove album">${ico('trash')}</button>`) +
+      `${playBtn()}<button class="ib${a.pinned ? ' on' : ''}" data-act="pin" aria-label="${a.pinned ? 'Unpin' : 'Pin to corner'}">${ico(a.pinned ? 'pin-on' : 'pin')}</button><button class="ib rm" data-act="remove" aria-label="Remove album">${ico('trash')}</button>`) +
       `<div class="rows">${ts.map((t, i) => trackRow(t, i)).join('')}</div>`;
   }
   if (p.k === 'liked') {
@@ -147,8 +152,8 @@ function pageHTML(p) {
 function drawPage() {
   const p = S.pages[S.pages.length - 1], pg = $('#page');
   pg.className = 'pg-' + p.k;
-  const tint = p.k === 'album' ? S.albums.get(p.id)?.tint : null;
-  pg.style.cssText = tint ? `--tint:${tint};--on-tint:${onTint(tint)}` : '';
+  const pl = p.k === 'album' ? albumPal(S.albums.get(p.id)) : null;
+  pg.style.cssText = pl ? `--tint:${pl[0]};--tint2:${pl[1]};--on-tint:${onTint(pl[0])}` : '';
   pg.innerHTML = `<div class="bg"></div><div class="sc">${pageHTML(p)}</div>`;
   const sc = $('.sc', pg); sc.scrollTop = sc.scrollHeight; // start at the bottom, in every layout
   hydrate(pg); markPlaying();
@@ -159,14 +164,22 @@ function openPage(p, fromEl) {
   S.pages.push(p); pushLayer('page');
   drawPage();
   pg.hidden = false; likedOn();
+  const sc = $('.sc', pg); sc.scrollTop = sc.scrollHeight;
   if (first) anim($('.bg', pg), [{ opacity: 0 }, { opacity: 1 }]);
   flip($('.hcv', pg), from);
   fade([$('.ahx', pg), $('.rows', pg), $('.none', pg), $('.srow', pg), ...$$('.sh', pg)].filter(Boolean), true);
 }
 async function closePage() {
-  const pg = $('#page'), p = S.pages.pop();
+  const pg = $('#page'), p = S.pages.pop(), swiped = S.swipeOut;
   const tile = p.k === 'album' && S.pages.length === 0 ? $(`#wall .tile[data-a="${p.id}"] .cvw`) : null;
-  likedOn();
+  S.swipeOut = false; likedOn();
+  if (swiped) {
+    still(pg);
+    if (S.pages.length) { drawPage(); anim(pg, [{ transform: 'translateX(-18%)', opacity: 0 }, { transform: 'none', opacity: 1 }], { fill: 'none' }); return; }
+    if (S.dirty) { renderWall(); S.dirty = false; }
+    pg.hidden = true; pg.innerHTML = ''; if ($('#q').value) $('#q').value = '';
+    return;
+  }
   if (S.pages.length) { await done(fade($('.sc', pg), false, 0)); drawPage(); fade($('.sc', pg), true, 0); return; }
   if (S.dirty) { renderWall(); S.dirty = false; }
   const hc = $('.hcv', pg), to = visibleRect(tile);
@@ -186,7 +199,7 @@ function pushLayer(n) { S.layers.push(n); history.pushState({ n: S.layers.length
 function back() { if (!$('#menu').hidden) return closeMenu(); if (S.layers.length) history.back(); }
 addEventListener('popstate', () => {
   const n = S.layers.pop();
-  if (n === 'page') closePage(); else if (n === 'player') closePlayer(); else if (n === 'sheet') closeSheet(); else if (n === 'up') Uptime.close();
+  if (n === 'page') closePage(); else if (n === 'player') closePlayer(); else if (n === 'sheet') closeSheet(); else if (n === 'up') { Uptime.close(S.swipeOut); S.swipeOut = false; }
 });
 
 /* ---------- player ---------- */
@@ -241,6 +254,7 @@ async function start(i, auto) {
   S.qi = i;
   if (S.url) URL.revokeObjectURL(S.url);
   au.src = S.url = URL.createObjectURL(f);
+  S.cur = t; applyVol();
   au.play().catch(() => {});
   S.play = { id: cfg.dev + '-' + Date.now().toString(36), t: t.id, d: cfg.dev, s: Date.now(), ms: 0, c: 0, k: 0 };
   S.lastT = 0; S.saved = false; S.savedMs = 0;
@@ -263,6 +277,11 @@ function finish(complete) {
 }
 function next() { if (S.qi < S.queue.length - 1) start(S.qi + 1, 1); }
 function prev() { if (au.currentTime > 3 || S.qi <= 0) au.currentTime = 0; else start(S.qi - 1); }
+// loudness: every song is played at about -16 LUFS (like streaming apps); the slider scales on top of that
+const TARGET = -16;
+const gain = t => t?.lufs == null ? .5 : Math.min(1, 10 ** ((TARGET - t.lufs) / 20));
+function applyVol() { au.volume = Math.max(0, Math.min(1, cfg.vol * gain(S.cur))); const v = $('#vol'); v.value = Math.round(cfg.vol * 100); v.style.setProperty('--p', cfg.vol * 100 + '%'); }
+$('#vol').addEventListener('input', e => { cfg.vol = e.target.value / 100; applyVol(); save(); });
 function toggle() { if (!playingId()) return shuffleAll(); au.paused ? au.play() : au.pause(); }
 function seek(s) { if (au.duration) au.currentTime = Math.max(0, Math.min(au.duration - .25, s)); }
 au.addEventListener('timeupdate', () => {
@@ -284,24 +303,34 @@ au.addEventListener('play', () => {
   S.lastT = au.currentTime; nowPlaying();
 });
 au.addEventListener('pause', () => nowPlaying());
+for (const ev of ['play', 'pause', 'ratechange']) au.addEventListener(ev, () => { if ('mediaSession' in navigator) navigator.mediaSession.playbackState = au.paused ? 'paused' : 'playing'; posState(); });
 au.addEventListener('loadedmetadata', () => { posState(); const t = S.tracks.get(playingId()); if (t && !t.dur && isFinite(au.duration)) { t.dur = au.duration; DB.put('tracks', t); } });
 function posState() { try { if (au.duration) navigator.mediaSession.setPositionState({ duration: au.duration, position: Math.min(au.currentTime, au.duration), playbackRate: 1 }); } catch {} }
-for (const [a, f] of [['play', () => au.play()], ['pause', () => au.pause()], ['previoustrack', prev], ['nexttrack', next], ['seekto', d => seek(d.seekTime)], ['seekbackward', () => seek(au.currentTime - 10)], ['seekforward', () => seek(au.currentTime + 10)]])
+// lock screen, notification, headset and car controls: the phone treats mount like any music app while audio plays
+for (const [a, f] of [['play', () => au.play()], ['pause', () => au.pause()], ['stop', () => { au.pause(); seek(0); }], ['previoustrack', prev], ['nexttrack', next], ['seekto', d => seek(d.seekTime)], ['seekbackward', d => seek(au.currentTime - (d.seekOffset || 10))], ['seekforward', d => seek(au.currentTime + (d.seekOffset || 10))]])
   try { navigator.mediaSession.setActionHandler(a, f); } catch {}
 addEventListener('pagehide', persist);
 document.addEventListener('visibilitychange', () => { if (document.hidden) persist(); });
 
-function setTint(c) {
-  c ||= '#2E5BFF'; const r = document.documentElement.style;
-  r.setProperty('--tint', c); r.setProperty('--on-tint', onTint(c));
+const mixHex = (a, b, f) => '#' + [1, 3, 5].map(i => Math.round(parseInt(a.slice(i, i + 2), 16) * f + parseInt(b.slice(i, i + 2), 16) * (1 - f)).toString(16).padStart(2, '0')).join('');
+const dark = () => cfg.theme === 'dark' || (cfg.theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+// the whole app takes its colours from the song that is playing: theme, browser bar and the tab icon
+function setTint(pl) {
+  if (pl && pl.join() !== cfg.pal?.join()) { cfg.pal = pl; save(); }
+  const [c, c2] = pl || cfg.pal || ['#2E5BFF', '#1B3FC4'], r = document.documentElement.style;
+  r.setProperty('--tint', c); r.setProperty('--tint2', c2); r.setProperty('--on-tint', onTint(c));
+  const bar = dark() ? mixHex(c, '#111316', .13) : mixHex(c, '#ECEEF0', .11);
+  for (const m of $$('meta[name=theme-color]')) m.content = bar;
+  $('link[rel=icon]').href = 'data:image/svg+xml,' + encodeURIComponent(iconSVG(mixHex(c, '#ffffff', .82), c2, onTint(c), false));
 }
+const iconSVG = (c1, c2, on, full) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${c1}"/><stop offset="1" stop-color="${c2}"/></linearGradient></defs><rect width="512" height="512" rx="${full ? 0 : 116}" fill="url(#g)"/><g${full ? ' transform="translate(51.2 51.2) scale(.8)"' : ''} fill="${on}"><rect x="104" y="104" width="140" height="140" rx="30" opacity=".22"/><rect x="268" y="104" width="140" height="140" rx="30" opacity=".55"/><rect x="104" y="268" width="140" height="140" rx="30" opacity=".55"/><rect x="268" y="268" width="140" height="140" rx="30"/><path d="M320 308.5v59a8 8 0 0 0 12.2 6.8l47-29.5a8 8 0 0 0 0-13.6l-47-29.5a8 8 0 0 0-12.2 6.8z" fill="${c2}"/></g></svg>`;
 async function nowPlaying(changed) {
   const t = S.tracks.get(playingId()), a = t && albumOf(t.id), mini = $('#mini');
   if (!t) return;
   const icon = au.paused ? 'play' : 'pause', lbl = au.paused ? 'Play' : 'Pause';
   for (const b of $$('.pp')) { b.innerHTML = ico(icon); b.setAttribute('aria-label', lbl); }
   if (changed) {
-    setTint(tintOf(t));
+    setTint(songPal(t));
     mini.classList.remove('idle'); mini.hidden = false;
     $('.mcv', mini).innerHTML = songCover(t, 320); hydrate(mini);
     $('.mt b', mini).textContent = t.title; $('.mt span', mini).textContent = t.artist;
@@ -309,8 +338,14 @@ async function nowPlaying(changed) {
     drawPlayer();
     markPlaying();
     if ('mediaSession' in navigator) {
-      const art = t.art ? await url(`t${t.art}-800.jpg`) : a?.cover ? await url(a.id + '-800.jpg') : '';
-      navigator.mediaSession.metadata = new MediaMetadata({ title: t.title, artist: t.artist, album: a?.name || '', artwork: art ? [{ src: art, sizes: '800x800', type: 'image/jpeg' }] : [] });
+      navigator.mediaSession.metadata = new MediaMetadata({ title: t.title, artist: t.artist, album: a?.name || '' });
+      // artwork as data: URLs, which every OS media widget can load (blob: URLs fail on some)
+      const art = [];
+      for (const z of [320, 800]) {
+        const n = t.art ? `t${t.art}-${z}.jpg` : a?.cover ? `${a.id}-${z}.jpg` : null;
+        if (n) try { art.push({ src: await new Promise(async (ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(await DB.file(n, 'covers')); }), sizes: `${z}x${z}`, type: 'image/jpeg' }); } catch {}
+      }
+      if (art.length && playingId() === t.id) navigator.mediaSession.metadata = new MediaMetadata({ title: t.title, artist: t.artist, album: a?.name || '', artwork: art });
     }
   }
   markPlaying();
@@ -334,6 +369,7 @@ function drawPlayer() {
   const t = S.tracks.get(playingId()), a = t && albumOf(t.id), p = $('#player');
   if (!t) return;
   $('.pcv', p).innerHTML = songCover(t, 800); hydrate(p);
+  if (S.slide) slideIn();
   $('.pt h2', p).textContent = t.title;
   $('.pt p', p).textContent = a ? `${t.artist} · ${a.name}` : t.artist;
   const hb = $('.hb', p); hb.classList.toggle('on', !!t.liked); hb.innerHTML = ico(t.liked ? 'heart-on' : 'heart');
@@ -349,22 +385,170 @@ function openPlayer() {
 }
 async function closePlayer() {
   const p = $('#player'), to = $('#mini .mcv').getBoundingClientRect();
+  if (S.swipeOut) { S.swipeOut = false; p.hidden = true; still($('.pin', p), $('.bg', p), $('.pcv', p)); return; }
   await done([anim($('.bg', p), [{ opacity: 1 }, { opacity: 0 }]), flip($('.pcv', p), to, true), ...fade([$('.pinfo', p), $('.scrub', p), $('.pctl', p)], false, 24)]);
   p.hidden = true;
 }
 const seekEl = $('#seek');
 seekEl.addEventListener('input', () => { S.seeking = true; const f = seekEl.value / 1000; seekEl.style.setProperty('--p', f * 100 + '%'); $('#t0').textContent = fmt(f * (au.duration || 0)); });
 seekEl.addEventListener('change', () => { seek(seekEl.value / 1000 * (au.duration || 0)); S.seeking = false; });
-// no back buttons: swipe the player down, or an album page to the right; tapping the big cover or empty space puts it back too
-let sw = null;
-for (const [el, dir] of [[$('#player'), 'down'], [$('#page'), 'right']]) {
-  el.addEventListener('pointerdown', e => { sw = e.pointerType === 'mouse' || e.target.closest('input,button,.srow') ? null : { x: e.clientX, y: e.clientY, t: Date.now() }; });
-  el.addEventListener('pointerup', e => {
-    if (!sw || Date.now() - sw.t > 600) return sw = null;
-    const dx = e.clientX - sw.x, dy = e.clientY - sw.y; sw = null;
-    if (dir === 'down' ? dy > 70 && Math.abs(dx) < dy : dx > 80 && Math.abs(dy) < dx / 2) { S.swiped = true; back(); }
-  });
+
+/* ---------- touch gestures ----------
+   page: swipe right to go back, swipe a song left to like it
+   player bar: swipe sideways for next / previous, up to open the player
+   player: drag down to close, swipe the cover sideways for next / previous
+   settings: drag down to close; uptime: swipe sideways between cards, down to close
+   Each follows the finger, then finishes or springs back. */
+const swipedNow = () => Date.now() - (S.swiped || 0) < 350;
+function gesture(el, o) {
+  let s = null;
+  el.addEventListener('touchstart', e => {
+    const t = e.touches[0];
+    s = e.touches.length === 1 && !e.target.closest(o.skip || 'input') ? { x: t.clientX, y: t.clientY, el: e.target, mode: null, dx: 0, dy: 0, h: [] } : null;
+  }, { passive: true });
+  el.addEventListener('touchmove', e => {
+    if (!s) return;
+    const t = e.touches[0], dx = t.clientX - s.x, dy = t.clientY - s.y;
+    if (!s.mode) {
+      if (Math.hypot(dx, dy) < 10) return;
+      s.mode = o.begin(Math.abs(dx) > Math.abs(dy) ? 'x' : 'y', dx, dy, s.el);
+      if (!s.mode) { s = null; return; }
+    }
+    if (e.cancelable) e.preventDefault();
+    s.dx = dx; s.dy = dy; s.h.push([e.timeStamp, t.clientX, t.clientY]);
+    while (s.h.length > 2 && e.timeStamp - s.h[0][0] > 100) s.h.shift();
+    o.move(s.mode, dx, dy);
+  }, { passive: false });
+  const end = e => {
+    if (!s?.mode) { s = null; return; }
+    const a = s.h[0], b = s.h.at(-1), dt = Math.max(1, b[0] - a[0]), cancel = e.type === 'touchcancel';
+    S.swiped = Date.now();
+    o.end(s.mode, s.dx, s.dy, cancel ? 0 : (b[1] - a[1]) / dt, cancel ? 0 : (b[2] - a[2]) / dt, cancel);
+    s = null;
+  };
+  el.addEventListener('touchend', end); el.addEventListener('touchcancel', end);
 }
+const SNAP = 220;
+const tr = (x, y) => `translate(${x}px,${y}px)`;
+// finish a drag: animate from where the finger left it, to the end state
+const fly = (el, from, to, ms = SNAP) => { el.style.transform = el.style.opacity = ''; return anim(el, [from, to], { duration: ms, easing: EASE }); };
+const back_ = el => fly(el, { transform: el.style.transform || 'none', opacity: el.style.opacity || 1 }, { transform: 'none', opacity: 1 }).finished.then(() => still(el));
+
+gesture($('#page'), {
+  skip: '.srow,input',
+  begin(ax, dx, dy, t) {
+    if (ax !== 'x') return;
+    if (dx > 0) { still($('#page')); return 'back'; }
+    const r = t.closest('.row'); if (r) { S.grow = r; return 'like'; }
+  },
+  move(m, dx) {
+    if (m === 'back') $('#page').style.transform = tr(Math.max(0, dx), 0);
+    else { const x = Math.max(-120, Math.min(0, dx)); S.grow.style.transform = tr(x, 0); S.grow.classList.toggle('arm', x < -72); }
+  },
+  end(m, dx, dy, vx, vy, cancel) {
+    const pg = $('#page');
+    if (m === 'back') {
+      if (!cancel && (dx > innerWidth * .3 || vx > .5)) fly(pg, { transform: tr(Math.max(0, dx), 0) }, { transform: tr(innerWidth, 0) }, 200).finished.then(() => { S.swipeOut = true; back(); });
+      else back_(pg);
+      return;
+    }
+    const r = S.grow, x = Math.max(-120, Math.min(0, dx)); S.grow = null;
+    r.classList.remove('arm'); back_(r);
+    if (!cancel && x <= -72) like(r.dataset.t);
+  },
+});
+
+function slideIn() {
+  const d = S.slide, c = $('#player .pcv'); S.slide = 0; clearTimeout(S.slideT);
+  still(c); anim(c, [{ transform: tr(d * innerWidth * .4, 0), opacity: 0 }, { transform: 'none', opacity: 1 }], { fill: 'none' });
+}
+const canNext = () => S.qi < S.queue.length - 1;
+gesture($('#player'), {
+  skip: 'input',
+  begin(ax, dx, dy, t) {
+    const p = $('#player');
+    if (ax === 'y' && dy > 0) { still($('.pin', p), $('.bg', p), $('.pcv', p), ...$$('.pinfo,.scrub,.pctl,.vol', p)); return 'close'; }
+    if (ax === 'x' && t.closest('.pcv')) { still($('.pcv', p)); return 'skip'; }
+  },
+  move(m, dx, dy) {
+    const p = $('#player');
+    if (m === 'close') { $('.pin', p).style.transform = tr(0, Math.max(0, dy)); $('.bg', p).style.opacity = 1 - Math.min(1, Math.max(0, dy) / innerHeight) * .8; }
+    else { const edge = dx < 0 && !canNext() ? .3 : 1; $('.pcv', p).style.transform = `${tr(dx * edge, 0)} rotate(${dx * edge / innerWidth * 5}deg)`; }
+  },
+  end(m, dx, dy, vx, vy, cancel) {
+    const p = $('#player'), pin = $('.pin', p), bg = $('.bg', p), c = $('.pcv', p);
+    if (m === 'close') {
+      if (!cancel && (dy > innerHeight * .2 || vy > .5)) {
+        fly(bg, { opacity: bg.style.opacity || 1 }, { opacity: 0 }, 200);
+        fly(pin, { transform: pin.style.transform }, { transform: tr(0, innerHeight) }, 200).finished.then(() => { S.swipeOut = true; back(); });
+      } else { back_(pin); back_(bg); }
+      return;
+    }
+    const dir = dx < 0 ? 1 : -1;
+    if (cancel || !(Math.abs(dx) > innerWidth * .25 || Math.abs(vx) > .5) || (dir > 0 && !canNext())) return back_(c);
+    fly(c, { transform: c.style.transform }, { transform: tr(-dir * innerWidth * .7, 0), opacity: 0 }, 180).finished.then(() => {
+      S.slide = dir; dir > 0 ? next() : prev();
+      S.slideT = setTimeout(() => { if (S.slide) slideIn(); }, 350); // previous only rewound the song
+    });
+  },
+});
+
+gesture($('#mini .mo'), {
+  begin(ax, dx, dy) {
+    if (ax === 'x' && playingId()) { still($('#mini .mo')); return 'skip'; }
+    if (ax === 'y' && dy < 0 && playingId()) return 'open';
+  },
+  move(m, dx, dy) {
+    const mo = $('#mini .mo');
+    if (m === 'skip') { mo.style.transform = tr(dx, 0); mo.style.opacity = 1 - Math.min(.8, Math.abs(dx) / 240); }
+    else mo.style.transform = tr(0, Math.max(-16, dy * .4));
+  },
+  end(m, dx, dy, vx, vy, cancel) {
+    const mo = $('#mini .mo');
+    if (m === 'open') { back_(mo); if (!cancel && (dy < -36 || vy < -.4)) openPlayer(); return; }
+    const dir = dx < 0 ? 1 : -1;
+    if (cancel || !(Math.abs(dx) > 70 || Math.abs(vx) > .5) || (dir > 0 && !canNext())) return back_(mo);
+    fly(mo, { transform: mo.style.transform, opacity: mo.style.opacity || 1 }, { transform: tr(-dir * 140, 0), opacity: 0 }, FAST).finished.then(() => {
+      dir > 0 ? next() : prev();
+      still(mo); anim(mo, [{ transform: tr(dir * 60, 0), opacity: 0 }, { transform: 'none', opacity: 1 }], { fill: 'none' });
+    });
+  },
+});
+
+gesture($('#sheet'), {
+  begin(ax, dx, dy, t) {
+    const p = $('#sheet .panel');
+    if (ax === 'y' && dy > 0 && p.scrollTop <= 0 && !t.closest('input')) { still(p, $('#sheet .shade')); return 'close'; }
+  },
+  move(m, dx, dy) { const p = $('#sheet .panel'); p.style.transform = tr(0, Math.max(0, dy)); $('#sheet .shade').style.opacity = 1 - Math.min(1, Math.max(0, dy) / p.offsetHeight); },
+  end(m, dx, dy, vx, vy, cancel) {
+    const p = $('#sheet .panel'), sh = $('#sheet .shade');
+    if (!cancel && (dy > p.offsetHeight * .25 || vy > .5)) {
+      fly(sh, { opacity: sh.style.opacity || 1 }, { opacity: 0 }, 200);
+      fly(p, { transform: p.style.transform }, { transform: tr(0, p.offsetHeight) }, 200).finished.then(() => { S.swipeOut = true; back(); });
+    } else { back_(p); back_(sh); }
+  },
+});
+
+gesture($('#up'), {
+  skip: 'button',
+  begin(ax, dx, dy) { if (ax === 'x') return 'card'; if (dy > 0) { still($('#up')); return 'close'; } },
+  move(m, dx, dy) {
+    const u = $('#up');
+    if (m === 'card') { const c = $('.ucard:last-child .uin', u); if (c) { still(c); c.style.transform = tr(dx, 0); } }
+    else { u.style.transform = tr(0, Math.max(0, dy)); u.style.opacity = 1 - Math.min(.6, Math.max(0, dy) / innerHeight); }
+  },
+  end(m, dx, dy, vx, vy, cancel) {
+    const u = $('#up');
+    if (m === 'close') {
+      if (!cancel && (dy > innerHeight * .2 || vy > .5)) fly(u, { transform: u.style.transform, opacity: u.style.opacity }, { transform: tr(0, innerHeight), opacity: 0 }, 200).finished.then(() => { S.swipeOut = true; back(); });
+      else back_(u);
+      return;
+    }
+    const c = $('.ucard:last-child .uin', u);
+    if (cancel || !(Math.abs(dx) > 60 || Math.abs(vx) > .45) || !Uptime.step(dx < 0 ? 1 : -1)) { if (c) back_(c); }
+  },
+});
 
 /* ---------- likes, pins, removal ---------- */
 function like(id) {
@@ -426,7 +610,7 @@ function toast(s, stay, frac) {
   const was = t.classList.contains('show');
   t.innerHTML = esc(s) + (frac != null ? `<i style="transform:scaleX(${frac})"></i>` : '');
   t.classList.add('show');
-  if (!was) anim(t, [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: FAST, fill: 'none' });
+  if (!was) anim(t, [{ opacity: 0, transform: 'translateY(-8px)' }, { opacity: 1, transform: 'none' }], { duration: FAST, fill: 'none' });
   clearTimeout(TT);
   if (!stay) TT = setTimeout(() => anim(t, [{ opacity: 1 }, { opacity: 0 }], { duration: FAST, fill: 'none' }).finished.then(() => t.classList.remove('show')), 2600);
 }
@@ -447,7 +631,11 @@ async function makeCovers(blob) {
     x.drawImage(b, (b.width - s) / 2, (b.height - s) / 2, s, s, 0, 0, n, n);
     out[n] = await new Promise(ok => c.toBlob(ok, 'image/jpeg', .84));
   }
-  const c = document.createElement('canvas'); c.width = c.height = 24;
+  return Object.assign(out, palette(b));
+}
+// the two strongest colours of a cover, for --tint and --tint2
+function palette(b) {
+  const out = {}, c = document.createElement('canvas'); c.width = c.height = 24;
   const x = c.getContext('2d'); x.drawImage(b, 0, 0, 24, 24);
   const d = x.getImageData(0, 0, 24, 24).data, bins = Array.from({ length: 18 }, () => [0, 0, 0, 0]), avg = [0, 0, 0];
   for (let i = 0; i < d.length; i += 4) {
@@ -458,9 +646,12 @@ async function makeCovers(blob) {
     const w = sat * sat * mx * (mx > .18 ? 1 : 0), k = bins[h / 20 | 0];
     k[0] += w; k[1] += d[i] * w; k[2] += d[i + 1] * w; k[3] += d[i + 2] * w;
   }
-  const best = bins.sort((p, q) => q[0] - p[0])[0];
-  const rgb = best[0] > 3 ? best.slice(1).map(v => v / best[0]) : avg.map(v => v / 576);
-  out.tint = '#' + rgb.map(v => Math.round(Math.min(255, v)).toString(16).padStart(2, '0')).join('');
+  const hx = rgb => '#' + rgb.map(v => Math.round(Math.min(255, v)).toString(16).padStart(2, '0')).join('');
+  const order = bins.map((k, i) => [i, ...k]).sort((p, q) => q[1] - p[1]), best = order[0];
+  out.tint = hx(best[1] > 3 ? best.slice(2).map(v => v / best[1]) : avg.map(v => v / 576));
+  const far = (i, j) => Math.min(Math.abs(i - j), 18 - Math.abs(i - j)) >= 2;
+  const sec = order.slice(1).find(k => k[1] > Math.max(1, best[1] * .22) && far(k[0], best[0]) && onTint(hx(k.slice(2).map(v => v / k[1]))) === onTint(out.tint));
+  out.tint2 = sec ? hx(sec.slice(2).map(v => v / sec[1])) : shade(out.tint);
   return out;
 }
 async function mountItems(items) {
@@ -499,7 +690,7 @@ async function mountItems(items) {
       for (const [k, ts] of by) { await makeAlbum(k, ts, img || pic); made++; }
     }
   }
-  reindex(); later();
+  reindex(); later(); analyse();
   toast(`Mounted ${made} album${made === 1 ? '' : 's'}${bad ? `. ${bad} file${bad === 1 ? '' : 's'} couldn't be read.` : ''}`);
   if (S.pages.length) S.dirty = true; else renderWall(true);
 }
@@ -510,35 +701,61 @@ async function saveArt(pic) {
   const h = (await sha(pic.data)).slice(0, 16);
   if (!ARTS.has(h)) {
     const have = await DB.names('covers');
-    let tint = (await DB.kvget('arttint'))?.[h];
-    if (!tint || !have.has(`t${h}-800.jpg`)) {
+    let pl = (await DB.kvget('arttint'))?.[h];
+    if (!Array.isArray(pl) || !have.has(`t${h}-800.jpg`)) {
       try {
         const c = await makeCovers(new Blob([pic.data], { type: pic.mime }));
         await DB.write(`t${h}-320.jpg`, c[320], 'covers'); await DB.write(`t${h}-800.jpg`, c[800], 'covers');
-        tint = c.tint; DB.kvset('arttint', { ...(await DB.kvget('arttint')), [h]: tint });
+        pl = [c.tint, c.tint2]; DB.kvset('arttint', { ...(await DB.kvget('arttint')), [h]: pl });
       } catch { return { art: 0 }; }
     }
-    ARTS.set(h, tint);
+    ARTS.set(h, pl);
   }
-  return { art: h, tint: ARTS.get(h) };
+  return { art: h, tint: ARTS.get(h)[0], tint2: ARTS.get(h)[1] };
 }
-// songs mounted before song covers existed, or synced from another device: read their art from the local file
-async function deriveArt() {
+// measure a song's loudness (ITU BS.1770: K-weighting, 400 ms blocks, gated), decoded at 16 kHz to keep it light
+async function loudness(buf) {
+  const R = 16000, dec = await new OfflineAudioContext(1, 1, R).decodeAudioData(buf);
+  if (dec.duration > 1200 || dec.duration < 1) return null;
+  const ctx = new OfflineAudioContext(dec.numberOfChannels, dec.length, R), src = ctx.createBufferSource();
+  const sh = ctx.createBiquadFilter(), hp = ctx.createBiquadFilter();
+  sh.type = 'highshelf'; sh.frequency.value = 1500; sh.gain.value = 4; hp.type = 'highpass'; hp.frequency.value = 38; hp.Q.value = .5;
+  src.buffer = dec; src.connect(sh).connect(hp).connect(ctx.destination); src.start();
+  const out = await ctx.startRendering(), st = R / 10, ch = [...Array(out.numberOfChannels)].map((_, c) => out.getChannelData(c)), seg = [];
+  for (let i = 0; i + st <= out.length; i += st) { let s = 0; for (const d of ch) for (let j = i; j < i + st; j++) s += d[j] * d[j]; seg.push(s / st); }
+  const L = z => -.691 + 10 * Math.log10(z), mean = a => a.reduce((x, y) => x + y, 0) / a.length;
+  let bl = []; for (let i = 0; i + 4 <= seg.length; i++) bl.push((seg[i] + seg[i + 1] + seg[i + 2] + seg[i + 3]) / 4);
+  bl = bl.filter(z => z > 0 && L(z) > -70); if (!bl.length) return null;
+  const rel = L(mean(bl)) - 10; bl = bl.filter(z => L(z) > rel);
+  return Math.round(L(mean(bl)) * 10) / 10;
+}
+// one quiet pass over songs on this device: each song's own cover, its loudness, and the second colour of older album covers.
+// None of this is synced; each device works it out from its own files.
+async function analyse() {
   if (S.deriving) return S.again = true;
   S.deriving = true; S.again = false;
   try {
+    for (const a of liveAlbums()) if (a.cover && !a.tint2) {
+      try { Object.assign(a, palette(await createImageBitmap(await DB.file(a.id + '-320.jpg', 'covers')))); await DB.put('albums', a); } catch {}
+    }
     const audio = await DB.names('audio');
     let covers = await DB.names('covers');
     for (const t of [...S.tracks.values()]) {
-      if (t.deleted || !audio.has(t.id + '.' + t.ext) || (t.art !== undefined && (!t.art || covers.has(`t${t.art}-320.jpg`)))) continue;
-      try { Object.assign(t, await saveArt(Tags.read(await (await DB.file(t.id + '.' + t.ext)).arrayBuffer(), t.file || '').pic)); } catch { t.art = 0; }
+      const art = t.art === undefined || (t.art && (!covers.has(`t${t.art}-320.jpg`) || !t.tint2)), lu = t.lufs === undefined;
+      if (t.deleted || !audio.has(t.id + '.' + t.ext) || !(art || lu)) continue;
+      try {
+        const buf = await (await DB.file(t.id + '.' + t.ext)).arrayBuffer();
+        if (art) Object.assign(t, await saveArt(Tags.read(buf, t.file || '').pic));
+        if (lu) t.lufs = await loudness(buf).catch(() => null);
+      } catch { t.art ??= 0; t.lufs ??= null; }
       await DB.put('tracks', t);
       covers = await DB.names('covers');
-      if (t.id === playingId()) nowPlaying(true);
+      if (t.id === playingId()) { if (art) nowPlaying(true); applyVol(); }
+      await new Promise(r => setTimeout(r, 40));
     }
     if (S.pages.length) refreshPage();
   } finally { S.deriving = false; }
-  if (S.again) deriveArt();
+  if (S.again) analyse();
 }
 const mostCommon = arr => { const m = new Map(); let best = null, bn = 0; for (const x of arr) { if (!x) continue; const v = (m.get(x) || 0) + 1; m.set(x, v); if (v > bn) { bn = v; best = x; } } return [best, bn]; };
 async function makeAlbum(name, ts, coverBlob) {
@@ -561,10 +778,10 @@ async function makeAlbum(name, ts, coverBlob) {
       await DB.write(a.id + '-320.jpg', c[320], 'covers'); await DB.write(a.id + '-800.jpg', c[800], 'covers');
       for (const k of [320, 800]) { const old = S.urls.get(`${a.id}-${k}.jpg`); if (old) URL.revokeObjectURL(old); S.urls.delete(`${a.id}-${k}.jpg`); }
       await url(a.id + '-320.jpg');
-      a.cover = 1; a.tint = c.tint;
+      a.cover = 1; a.tint = c.tint; a.tint2 = c.tint2;
     } catch (e) { console.error(e); }
   }
-  if (!a.cover) a.tint = hsl2hex(hashHue(name), 42, 44);
+  if (!a.cover) { a.tint = hsl2hex(hashHue(name), 42, 44); a.tint2 = hsl2hex(hashHue(name) + 36, 48, 32); }
   a.mtime = Date.now();
   S.albums.set(a.id, a); await DB.put('albums', a);
 }
@@ -590,29 +807,29 @@ function sheetHTML() {
   const years = [...new Set(S.plays.map(p => new Date(p.s).getFullYear()))].sort((a, b) => b - a);
   const size = liveAlbums().length, songs = [...S.tracks.values()].filter(t => !t.deleted).length;
   return `<div class="grip"></div>
-  <section><h2>Sync</h2>
+  <section><h2>${ico('sync')}Sync</h2>
     <p class="st" id="syncst">${synced() ? (S.syncing ? 'Syncing…' : `Last synced ${ago(cfg.synced)}. Tap ${ico('sync', 'inl')} in the bar to sync now.`) : 'Not set up. Sync keeps your music, likes and listening history the same on all your devices.'}</p>
     <label class="sw"><span><b>Sync automatically</b><small>When mount opens, a little after you change something, and every 10 minutes while it's open.</small></span><input type="checkbox" id="f-auto"${cfg.auto ? ' checked' : ''}><i></i></label>
   </section>
-  <section><h2>Keyring</h2>
+  <section><h2>${ico('key')}Keyring</h2>
     <p class="st">One file with everything another device needs to sync, locked with a password.</p>
     <div class="acts">${synced() ? `<button class="btn" data-act="kexport">Export keyring</button>` : ''}<button class="btn" data-act="kimport">Import keyring</button></div>
     <div id="kform"></div>
   </section>
-  <section><h2>GitHub repository</h2>
+  <section><h2>${ico('github')}GitHub repository</h2>
     <p class="st">Create an empty private repository and a <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">fine-grained token</a> with access to only that repository and the permission Contents: read and write.</p>
     <label class="fld"><span>Repository</span><input id="f-repo" placeholder="you/mount-data" value="${esc(cfg.repo || '')}" autocapitalize="off" spellcheck="false"></label>
     <label class="fld"><span>Token</span><input id="f-token" type="password" placeholder="github_pat_…" value="${esc(cfg.token || '')}" autocomplete="off"></label>
     <button class="btn" data-act="savegh">Save</button>
   </section>
-  <section><h2>This device</h2>
+  <section><h2>${ico('device')}This device</h2>
     <label class="fld"><span>Name</span><input id="f-host" value="${esc(cfg.host)}" maxlength="24"></label>
     <div class="seg" role="radiogroup" aria-label="Appearance">${['system', 'light', 'dark'].map(t => `<button role="radio" aria-checked="${cfg.theme === t}" data-theme-set="${t}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div>
   </section>
-  <section><h2>Library</h2>
+  <section><h2>${ico('vinyl')}Library</h2>
     <p class="st">${size} album${size === 1 ? '' : 's'}, ${songs} song${songs === 1 ? '' : 's'} on this device<span id="dfu"></span>. To add more, use the folder tile at the top of your albums, or drop folders on this window.</p>
   </section>
-  ${years.length ? `<section><h2>uptime</h2><p class="st">Your year in music, from every device.</p><div class="acts">${years.map(y => `<button class="btn" data-up="${y}">${y}</button>`).join('')}</div></section>` : ''}
+  ${years.length ? `<section><h2>${ico('chart')}uptime</h2><p class="st">Your year in music, from every device.</p><div class="acts">${years.map(y => `<button class="btn" data-up="${y}">${y}</button>`).join('')}</div></section>` : ''}
   <p class="ver">mount ${VER}</p>`;
 }
 async function openSheet() {
@@ -626,12 +843,13 @@ async function openSheet() {
 async function closeSheet() {
   const sh = $('#sheet'), p = $('.panel', sh);
   const h = $('#f-host')?.value.trim(); if (h && h !== cfg.host) setHost(h);
+  if (S.swipeOut) { S.swipeOut = false; sh.hidden = true; still(p, $('.shade', sh)); return; }
   await done([anim($('.shade', sh), [{ opacity: 1 }, { opacity: 0 }]), anim(p, reduce.matches ? [{ opacity: 1 }, { opacity: 0 }] : [{ transform: 'none' }, { transform: 'translateY(100%)' }])]);
   sh.hidden = true;
 }
 function setHost(n) { cfg.host = n.slice(0, 24); save(); S.devs[cfg.dev] = { name: cfg.host, mtime: Date.now() }; DB.kvset('devs', S.devs); }
 function applyTheme() {
-  document.documentElement.dataset.theme = cfg.theme;
+  document.documentElement.dataset.theme = cfg.theme; setTint();
   for (const b of $$('[data-theme-set]')) b.setAttribute('aria-checked', b.dataset.themeSet === cfg.theme);
 }
 function keyForm(mode, text) {
@@ -673,19 +891,19 @@ async function runSync(quiet) {
   clearTimeout(S.later);
   S.syncing = true; persist(); syncBtn();
   const st = () => $('#syncst');
-  const say = (s, f) => { if (!quiet || /^(Up|Down)loading/.test(s)) toast(s, 1, f); if (st()) st().textContent = s; };
+  const b = $('#syncb');
+  const say = (s, f) => { b.style.setProperty('--sp', f ?? 0); b.title = s; if (st()) st().textContent = s; };
   try {
     const r = await Sync.run(say);
     reindex();
     for (const a of liveAlbums()) if (a.cover) await url(a.id + '-320.jpg');
     if (r.down || r.up) toast(`In sync. ${r.down} song${r.down === 1 ? '' : 's'} downloaded, ${r.up} uploaded.`);
     else if (!quiet) toast('In sync');
-    else if ($('#toast').classList.contains('show') && /^(Up|Down)loading/.test($('#toast').textContent)) toast('In sync');
     if (r.changed) { if (S.pages.length) { S.dirty = true; refreshPage(); } else renderWall(true); }
-    if (r.down) deriveArt();
+    if (r.down) analyse();
     navigator.serviceWorker?.getRegistration().then(g => g?.update()).catch(() => {});
   } catch (e) { if (!quiet || e.status) toast(e.message, 0); }
-  S.syncing = false; syncBtn();
+  S.syncing = false; syncBtn(); b.title = 'Sync now'; b.style.removeProperty('--sp');
   if (st()) st().innerHTML = `Last synced ${ago(cfg.synced)}. Tap ${ico('sync', 'inl')} in the bar to sync now.`;
 }
 function syncBtn() { const b = $('#syncb'); b.hidden = !synced(); b.classList.toggle('busy', !!S.syncing); b.setAttribute('aria-label', S.syncing ? 'Syncing' : 'Sync now'); }
@@ -717,11 +935,11 @@ const ACT = {
   kexport: () => keyForm('export'), kimport: () => $('#pickk').click(), kdoexport: kExport, kdoimport: kImport,
 };
 document.addEventListener('click', e => {
+  if (swipedNow()) return;
   const like_ = e.target.closest('[data-like]');
   if (like_) { e.stopPropagation(); return like(like_.dataset.like); }
   const act = e.target.closest('[data-act]');
   if (act) return ACT[act.dataset.act]?.(e);
-  if (S.swiped) { S.swiped = false; return; }
   // tapping the big cover, or empty space around a page or the player, goes back
   if (e.target.closest('#page .hcv, #player .pcv') || e.target.matches('#page .sc, #page .ah, #player .pin')) return back();
   const th = e.target.closest('[data-theme-set]');
@@ -789,12 +1007,12 @@ document.addEventListener('keydown', e => {
   await Promise.all(liveAlbums().filter(a => a.cover).map(a => url(a.id + '-320.jpg')));
   renderWall(); syncBtn(); paintShuffle();
   new ResizeObserver(() => document.documentElement.style.setProperty('--dock-h', $('#dock').offsetHeight + 'px')).observe($('#dock'));
-  au.volume = cfg.vol;
+  applyVol();
   const tiles = $$('#wall .tile').slice(0, 24);
   if (!reduce.matches && !sessionStorage.getItem('mount:in')) {
     sessionStorage.setItem('mount:in', 1);
     tiles.forEach((t, i) => anim(t, [{ opacity: 0, transform: 'translate(10px,14px) scale(.96)' }, { opacity: 1, transform: 'none' }], { delay: Math.min(i * 10, 200), duration: 240, fill: 'backwards' }));
   }
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
-  setTimeout(() => { deriveArt(); if (cfg.auto) runSync(true); }, 1200);
+  setTimeout(() => { analyse(); if (cfg.auto) runSync(true); }, 1200);
 })();
