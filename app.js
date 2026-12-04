@@ -1,5 +1,5 @@
 'use strict';
-const VER = '2.3.0';
+const VER = '2.4.0';
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
@@ -18,7 +18,7 @@ const save = () => localStorage.setItem('mount', JSON.stringify(cfg));
 save();
 
 const S = { tracks: new Map(), albums: new Map(), plays: [], pids: new Map(), devs: {}, urls: new Map(), t2a: new Map(), last: new Map(),
-  queue: [], qi: -1, src: null, play: null, pages: [], layers: [], cov: new Set() };
+  queue: [], qi: -1, qe: 0, src: null, play: null, pages: [], layers: [], cov: new Set() };
 // names without the parts in ( ) and [ ], unless full titles are on
 const nm = s => {
   s = String(s ?? ''); if (cfg.full) return s;
@@ -238,6 +238,7 @@ function trackRow(t, i, opts = {}) {
   return `<div class="row${lkd(t)}" role="button" tabindex="0" data-i="${i}" data-t="${t.id}">
     ${opts.thumb ? `<span class="rth">${songCover(t, 320)}${EQ}</span>` : `<span class="no"><b>${cfg.nums ? i + 1 : ''}</b>${EQ}</span>`}
     <span class="rt"><b>${esc(nm(t.title))}</b>${sub ? `<small>${sub}</small>` : ''}</span>
+    <button class="ib mb" data-more="${t.id}" aria-label="More">${ico('more')}</button>
     <button class="ib hb${t.liked ? ' on' : ''}" data-like="${t.id}" aria-label="${t.liked ? 'Unlike' : 'Like'}">${ico(t.liked ? 'heart-on' : 'heart')}</button>
     ${cfg.lens ? `<span class="du">${fmt(t.dur)}</span>` : ''}</div>`;
 }
@@ -261,7 +262,7 @@ function pageHTML(p) {
     const al = liveAlbums().filter(a => a.liked).sort((x, y) => (y.likedAt || 0) - (x.likedAt || 0));
     S.list = ts.map(t => t.id);
     const meta = [al.length && plural(al.length, 'album'), ts.length && `${plural(ts.length, 'song')}, ${total(ts)}`].filter(Boolean).join(' and ');
-    return head(`<div class="cv likec">${ico('heart-on')}</div>`, 'Liked', '', meta || 'Swipe a song to the left to like it, or use the heart on an album or in the player.', ts.length ? playBtn() : '') +
+    return head(`<div class="cv likec">${ico('heart-on')}</div>`, 'Liked', '', meta || 'Swipe a song to the right to like it, or use the heart on an album or in the player.', ts.length ? playBtn() : '') +
       `<div class="lbody">${al.length ? `<div class="srow">${al.map(tile).join('')}</div>${ts.length ? '<h3 class="sh">Albums</h3>' : ''}` : ''}${ts.length ? `<div class="rows">${ts.map((t, i) => trackRow(t, i, { thumb: 1 })).join('')}</div>` : ''}</div>`;
   }
   const q = p.q.toLowerCase().split(/\s+/).filter(Boolean), hit = s => q.every(w => s.toLowerCase().includes(w));
@@ -328,7 +329,7 @@ let TOK = 0;
 const mix = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; };
 // i = null: start anywhere (only with shuffle on)
 async function playList(ids, i, src) {
-  S.base = ids.slice(); S.src = src;
+  S.base = ids.slice(); S.src = src; S.qe = 0;
   if (cfg.shuffle) { i ??= Math.random() * ids.length | 0; S.queue = [ids[i], ...mix(ids.filter((_, k) => k !== i))]; i = 0; }
   else S.queue = ids.slice();
   await start(i ?? 0);
@@ -337,8 +338,10 @@ function setShuffle(on) {
   cfg.shuffle = on; save();
   const id = playingId();
   if (id && S.base) {
+    const mine = S.queue.slice(S.qi + 1, Math.max(S.qe, S.qi + 1)); // songs you queued stay next
     if (on) { S.queue = [id, ...mix(S.base.filter(x => x !== id))]; S.qi = 0; }
-    else { S.queue = S.base.slice(); S.qi = Math.max(0, S.queue.indexOf(id)); }
+    else { const i = S.base.indexOf(id); S.queue = i < 0 ? [id, ...S.base] : S.base.slice(); S.qi = Math.max(0, i); }
+    S.queue.splice(S.qi + 1, 0, ...mine); S.qe = S.qi + 1 + mine.length;
   }
   paintShuffle(); toast(on ? 'Shuffle on' : 'Shuffle off');
 }
@@ -371,7 +374,7 @@ async function start(i, auto) {
   try { f = await DB.file(t.id + '.' + t.ext); }
   catch { if (auto && i < S.queue.length - 1) return start(i + 1, 1); toast(`“${nm(t.title)}” isn't on this device yet. Sync to download it.`); return; }
   if (tok !== TOK) return;
-  S.qi = i;
+  S.qi = i; S.ended = false;
   if (S.url) URL.revokeObjectURL(S.url);
   au.src = S.url = URL.createObjectURL(f);
   S.cur = t; applyVol();
@@ -397,6 +400,33 @@ function finish(complete) {
 }
 function next() { if (S.qi < S.queue.length - 1) start(S.qi + 1, 1); }
 function prev() { if (au.currentTime > 3 || S.qi <= 0) au.currentTime = 0; else start(S.qi - 1); }
+// Play next puts songs right after this one; Add to queue after the others you queued. Then the album or list goes on.
+function enqueue(ids, soon, what) {
+  ids = ids.filter(id => S.tracks.get(id) && !S.tracks.get(id).deleted);
+  if (!ids.length) return;
+  if (!playingId()) { S.base = ids.slice(); S.queue = ids.slice(); S.qe = 0; S.src = { k: 'queue' }; start(0); return toast(`Playing “${what}”`); }
+  const pos = soon ? S.qi + 1 : Math.max(S.qe, S.qi + 1);
+  S.queue.splice(pos, 0, ...ids); S.qe = Math.max(S.qe, S.qi + 1) + ids.length;
+  if (S.ended) { start(pos); toast(`Playing “${what}”`); }
+  else toast(soon ? `Playing “${what}” next` : `Added “${what}” to the queue`);
+  if (S.qopen) drawQueue();
+}
+function unqueue(i) { if (i <= S.qi || i >= S.queue.length) return; S.queue.splice(i, 1); if (i < S.qe) S.qe--; drawQueue(); }
+// Up next: the songs still to come, the next one lowest, nearest the thumb
+function queueHTML() {
+  const qrow = i => { const t = S.tracks.get(S.queue[i]); return t ? `<div class="row qrow" role="button" tabindex="0" data-q="${i}" data-t="${t.id}"><span class="rth">${songCover(t, 320)}${EQ}</span><span class="rt"><b>${esc(nm(t.title))}</b><small>${esc(t.artist)}</small></span><button class="ib qrm" data-qrm="${i}" aria-label="Remove from the queue">${ico('x')}</button></div>` : ''; };
+  const ix = (a, b) => Array.from({ length: Math.max(0, Math.min(b, S.queue.length) - a) }, (_, k) => a + k);
+  const qe = Math.max(S.qe, S.qi + 1), mine = ix(S.qi + 1, qe), rest = ix(qe, qe + 200);
+  const block = (l, head) => l.length ? `<div class="rows">${l.map(qrow).join('')}</div>${head ? `<h3 class="sh">${head}</h3>` : ''}` : '';
+  return `<button class="grip" data-act="back" aria-label="Close"></button>
+  <section class="qsec"><h2>${ico('queue')}Up next</h2>
+    ${mine.length || rest.length ? block(mine, 'Queued by you') + block(rest, mine.length && 'Then') : '<p class="st">Nothing comes after this song. To add some, long-press a song or album and choose Add to queue.</p>'}</section>`;
+}
+function drawQueue() {
+  if (!S.qopen) return;
+  const p = $('#sheet .panel'); p.innerHTML = queueHTML(); hydrate(p); markPlaying(); p.scrollTop = p.scrollHeight;
+}
+function openQueue() { openSheet(queueHTML()); S.qopen = true; drawQueue(); }
 // loudness: every song is played at about -16 LUFS (like streaming apps); the device's own volume does the rest
 const TARGET = -16;
 const gain = t => t?.lufs == null ? .5 : Math.min(1, 10 ** ((TARGET - t.lufs) / 20));
@@ -496,9 +526,9 @@ function drawPlayer() {
   const t = S.tracks.get(playingId()), p = $('#player');
   if (!t) return;
   $('.pcv', p).innerHTML = songCover(t, 800); hydrate(p);
-  if (S.slide) slideIn();
   $('.pt h2', p).textContent = nm(t.title);
   $('.pt p', p).textContent = t.artist;
+  if (S.qopen) drawQueue();
   const hb = $('.hb', p); hb.classList.toggle('on', !!t.liked); hb.innerHTML = ico(t.liked ? 'heart-on' : 'heart'); hb.setAttribute('aria-label', t.liked ? 'Unlike' : 'Like');
   $('.pcv', p).classList.toggle('lk', !!t.liked);
   tick();
@@ -523,9 +553,9 @@ seekEl.addEventListener('input', () => { S.seeking = true; const f = seekEl.valu
 seekEl.addEventListener('change', () => { seek(seekEl.value / 1000 * (au.duration || 0)); S.seeking = false; });
 
 /* ---------- gestures ----------
-   One way back, everywhere: pull it down. A page (by its header), the player, Settings and uptime follow the finger
-   or the mouse down, then close or spring back. Sideways: a song to the left likes it, the player bar and the big cover
-   skip, uptime moves between cards. Up on the player bar opens the player. */
+   One way back, everywhere: swipe it away to the left, anywhere on it, so the thumb never has to reach up.
+   Pulling it down works too (a page by its header). A song swiped to the right is liked; the player bar skips
+   left and right and opens the player when swiped up. */
 const swipedNow = () => Date.now() - (S.swiped || 0) < 350;
 function gesture(el, o) {
   let s = null;
@@ -572,68 +602,60 @@ const tr = (x, y) => `translate(${x}px,${y}px)`;
 const fly = (el, from, to, ms = SNAP) => { el.style.transform = el.style.opacity = ''; return anim(el, [from, to], { duration: ms, easing: EASE }); };
 const back_ = el => fly(el, { transform: el.style.transform || 'none', opacity: el.style.opacity || 1 }, { transform: 'none', opacity: 1 }).finished.then(() => still(el));
 const down = (dx, dy) => dy > 0 && dy >= Math.abs(dx);
+// a layer closes when swiped to the left ('x') or pulled down ('y'); w and h: how far it can travel
+const closeAx = (ax, dx, dy) => (ax === 'x' && dx < 0) || (ax === 'y' && dy > 0) ? ax : null;
+const away = (m, dx, dy) => m === 'x' ? tr(Math.min(0, dx), 0) : tr(0, Math.max(0, dy));
+const awayF = (m, dx, dy, w, h) => m === 'x' ? Math.max(0, -dx) / w : Math.max(0, dy) / h;
+const gone = (m, w, h) => m === 'x' ? tr(-w, 0) : tr(0, h);
+const enough = (m, dx, dy, vx, vy, w, h) => m === 'x' ? -dx > w * .22 || (vx < -.5 && -dx > 40) : dy > h * .18 || vy > .5;
 
 gesture($('#page'), {
   skip: '.srow,input',
   hold: (dx, dy, t) => down(dx, dy) && !!t.closest('.ah'),
   begin(ax, dx, dy, t) {
-    if (ax === 'y' && dy > 0 && t.closest('.ah')) { still($('#page .sc')); return 'close'; }
-    if (ax === 'x' && dx < 0) { const r = t.closest('.row'); if (r) { S.grow = r; return 'like'; } }
+    if (ax === 'x' && dx > 0) { const r = t.closest('.row'); if (r) { S.grow = r; return 'like'; } return; }
+    if (ax === 'y' && !t.closest('.ah')) return;
+    const m = closeAx(ax, dx, dy); if (m) still($('#page .sc')); return m;
   },
   move(m, dx, dy) {
-    if (m === 'close') {
-      const sc = $('#page .sc'), y = Math.max(0, dy);
-      sc.style.transform = tr(0, y); sc.style.opacity = 1 - Math.min(.7, y / innerHeight);
-      if (S.pages.length === 1) wallPeek(Math.min(1, y / (innerHeight * .45)));
-    } else { const x = Math.max(-120, Math.min(0, dx)); S.grow.style.transform = tr(x, 0); S.grow.classList.toggle('arm', x < -72); }
+    if (m === 'like') { const x = Math.max(0, Math.min(120, dx)); S.grow.style.transform = tr(x, 0); S.grow.classList.toggle('arm', x > 72); return; }
+    const sc = $('#page .sc'), f = awayF(m, dx, dy, innerWidth, innerHeight);
+    sc.style.transform = away(m, dx, dy); sc.style.opacity = 1 - Math.min(.7, f);
+    if (S.pages.length === 1) wallPeek(Math.min(1, f / .45));
   },
   end(m, dx, dy, vx, vy, cancel) {
-    if (m === 'close') {
-      const sc = $('#page .sc'), last = S.pages.length === 1;
-      if (!cancel && (dy > innerHeight * .18 || vy > .5)) {
-        if (last) { const w = $('#wall'); w.style.transition = ''; w.style.opacity = 1; }
-        fly(sc, { transform: sc.style.transform, opacity: sc.style.opacity || 1 }, { transform: tr(0, innerHeight * .5), opacity: 0 }, 200).finished.then(() => { S.swipeOut = true; back(); });
-      } else { back_(sc); if (last) wallPeek(); }
+    if (m === 'like') {
+      const r = S.grow, x = Math.max(0, Math.min(120, dx)); S.grow = null;
+      r.classList.remove('arm'); back_(r);
+      if (!cancel && x >= 72) like(r.dataset.t);
       return;
     }
-    const r = S.grow, x = Math.max(-120, Math.min(0, dx)); S.grow = null;
-    r.classList.remove('arm'); back_(r);
-    if (!cancel && x <= -72) like(r.dataset.t);
+    const sc = $('#page .sc'), last = S.pages.length === 1;
+    if (!cancel && enough(m, dx, dy, vx, vy, innerWidth, innerHeight)) {
+      if (last) { const w = $('#wall'); w.style.transition = ''; w.style.opacity = 1; }
+      fly(sc, { transform: sc.style.transform, opacity: sc.style.opacity || 1 }, { transform: gone(m, innerWidth * .6, innerHeight * .5), opacity: 0 }, 200).finished.then(() => { S.swipeOut = true; back(); });
+    } else { back_(sc); if (last) wallPeek(); }
   },
 });
 
-function slideIn() {
-  const d = S.slide, c = $('#player .pcv'); S.slide = 0; clearTimeout(S.slideT);
-  still(c); anim(c, [{ transform: tr(d * innerWidth * .4, 0), opacity: 0 }, { transform: 'none', opacity: 1 }], { fill: 'none' });
-}
 const canNext = () => S.qi < S.queue.length - 1;
 gesture($('#player'), {
   skip: 'input',
-  begin(ax, dx, dy, t) {
-    const p = $('#player');
-    if (ax === 'y' && dy > 0) { still($('.pin', p), $('.bg', p), $('.pcv', p), ...$$('.grip,.pinfo,.scrub,.pctl', p)); return 'close'; }
-    if (ax === 'x' && t.closest('.pcv')) { still($('.pcv', p)); return 'skip'; }
+  begin(ax, dx, dy) {
+    const p = $('#player'), m = closeAx(ax, dx, dy);
+    if (m) still($('.pin', p), $('.bg', p), $('.pcv', p), ...$$('.grip,.pinfo,.scrub,.pctl', p));
+    return m;
   },
   move(m, dx, dy) {
     const p = $('#player');
-    if (m === 'close') { $('.pin', p).style.transform = tr(0, Math.max(0, dy)); $('.bg', p).style.opacity = 1 - Math.min(1, Math.max(0, dy) / innerHeight) * .8; }
-    else { const edge = dx < 0 && !canNext() ? .3 : 1; $('.pcv', p).style.transform = `${tr(dx * edge, 0)} rotate(${dx * edge / innerWidth * 5}deg)`; }
+    $('.pin', p).style.transform = away(m, dx, dy); $('.bg', p).style.opacity = 1 - Math.min(1, awayF(m, dx, dy, innerWidth, innerHeight)) * .8;
   },
   end(m, dx, dy, vx, vy, cancel) {
-    const p = $('#player'), pin = $('.pin', p), bg = $('.bg', p), c = $('.pcv', p);
-    if (m === 'close') {
-      if (!cancel && (dy > innerHeight * .2 || vy > .5)) {
-        fly(bg, { opacity: bg.style.opacity || 1 }, { opacity: 0 }, 200);
-        fly(pin, { transform: pin.style.transform }, { transform: tr(0, innerHeight) }, 200).finished.then(() => { S.swipeOut = true; back(); });
-      } else { back_(pin); back_(bg); }
-      return;
-    }
-    const dir = dx < 0 ? 1 : -1;
-    if (cancel || !(Math.abs(dx) > innerWidth * .25 || Math.abs(vx) > .5) || (dir > 0 && !canNext())) return back_(c);
-    fly(c, { transform: c.style.transform }, { transform: tr(-dir * innerWidth * .7, 0), opacity: 0 }, 180).finished.then(() => {
-      S.slide = dir; dir > 0 ? next() : prev();
-      S.slideT = setTimeout(() => { if (S.slide) slideIn(); }, 350); // previous only rewound the song
-    });
+    const p = $('#player'), pin = $('.pin', p), bg = $('.bg', p);
+    if (!cancel && enough(m, dx, dy, vx, vy, innerWidth, innerHeight)) {
+      fly(bg, { opacity: bg.style.opacity || 1 }, { opacity: 0 }, 200);
+      fly(pin, { transform: pin.style.transform }, { transform: gone(m, innerWidth, innerHeight) }, 200).finished.then(() => { S.swipeOut = true; back(); });
+    } else { back_(pin); back_(bg); }
   },
 });
 
@@ -662,36 +684,29 @@ gesture($('#mini .mo'), {
 gesture($('#sheet'), {
   hold: (dx, dy, t) => down(dx, dy) && $('#sheet .panel').scrollTop <= 0 && !t.closest('input'),
   begin(ax, dx, dy, t) {
-    const p = $('#sheet .panel');
-    if (ax === 'y' && dy > 0 && p.scrollTop <= 0 && !t.closest('input')) { still(p, $('#sheet .shade')); return 'close'; }
+    const p = $('#sheet .panel'), m = closeAx(ax, dx, dy);
+    if (!m || (m === 'y' && p.scrollTop > 0) || t.closest('input')) return;
+    still(p, $('#sheet .shade')); return m;
   },
-  move(m, dx, dy) { const p = $('#sheet .panel'); p.style.transform = tr(0, Math.max(0, dy)); $('#sheet .shade').style.opacity = 1 - Math.min(1, Math.max(0, dy) / p.offsetHeight); },
+  move(m, dx, dy) { const p = $('#sheet .panel'); p.style.transform = away(m, dx, dy); $('#sheet .shade').style.opacity = 1 - Math.min(1, awayF(m, dx, dy, p.offsetWidth, p.offsetHeight)); },
   end(m, dx, dy, vx, vy, cancel) {
     const p = $('#sheet .panel'), sh = $('#sheet .shade');
-    if (!cancel && (dy > p.offsetHeight * .25 || vy > .5)) {
+    if (!cancel && enough(m, dx, dy, vx, vy, p.offsetWidth, p.offsetHeight)) {
       fly(sh, { opacity: sh.style.opacity || 1 }, { opacity: 0 }, 200);
-      fly(p, { transform: p.style.transform }, { transform: tr(0, p.offsetHeight) }, 200).finished.then(() => { S.swipeOut = true; back(); });
+      fly(p, { transform: p.style.transform }, { transform: gone(m, p.getBoundingClientRect().right, p.offsetHeight) }, 200).finished.then(() => { S.swipeOut = true; back(); });
     } else { back_(p); back_(sh); }
   },
 });
 
+// uptime: tap to move between cards; swipe away or pull down to close, like everything else
 gesture($('#up'), {
   skip: 'button',
-  begin(ax, dx, dy) { if (ax === 'x') return 'card'; if (dy > 0) { still($('#up')); return 'close'; } },
-  move(m, dx, dy) {
-    const u = $('#up');
-    if (m === 'card') { const c = $('.ucard:last-child .uin', u); if (c) { still(c); c.style.transform = tr(dx, 0); } }
-    else { u.style.transform = tr(0, Math.max(0, dy)); u.style.opacity = 1 - Math.min(.6, Math.max(0, dy) / innerHeight); }
-  },
+  begin(ax, dx, dy) { const m = closeAx(ax, dx, dy); if (m) still($('#up')); return m; },
+  move(m, dx, dy) { const u = $('#up'); u.style.transform = away(m, dx, dy); u.style.opacity = 1 - Math.min(.6, awayF(m, dx, dy, innerWidth, innerHeight)); },
   end(m, dx, dy, vx, vy, cancel) {
     const u = $('#up');
-    if (m === 'close') {
-      if (!cancel && (dy > innerHeight * .2 || vy > .5)) fly(u, { transform: u.style.transform, opacity: u.style.opacity }, { transform: tr(0, innerHeight), opacity: 0 }, 200).finished.then(() => { S.swipeOut = true; back(); });
-      else back_(u);
-      return;
-    }
-    const c = $('.ucard:last-child .uin', u);
-    if (cancel || !(Math.abs(dx) > 60 || Math.abs(vx) > .45) || !Uptime.step(dx < 0 ? 1 : -1)) { if (c) back_(c); }
+    if (!cancel && enough(m, dx, dy, vx, vy, innerWidth, innerHeight)) fly(u, { transform: u.style.transform, opacity: u.style.opacity }, { transform: gone(m, innerWidth, innerHeight), opacity: 0 }, 200).finished.then(() => { S.swipeOut = true; back(); });
+    else back_(u);
   },
 });
 
@@ -734,28 +749,41 @@ async function removeAlbum(a) {
 }
 
 /* ---------- menu ---------- */
-function openMenu(a, x, y) {
+// items: [icon, label, action, label once armed]; an item with a fourth part asks for a second tap first
+function showMenu(title, items, x, y) {
   const m = $('#menu');
-  const onPage = S.pages.at(-1)?.id === a.id;
-  const items = [...onPage ? [] : [['play', 'Play', () => playList(albumTracks(a).map(t => t.id), cfg.shuffle ? null : 0, { k: 'album', id: a.id })],
-      [a.liked ? 'heart-on' : 'heart', a.liked ? 'Unlike album' : 'Like album', () => likeAlbum(a)]],
-    [a.pinned ? 'pin-on' : 'pin', a.pinned ? 'Unpin from corner' : 'Pin to corner', () => pin(a)],
-    ['palette', 'Design a cover', () => openCover(a)],
-    ['trash', 'Remove album', 'confirm']];
-  m.innerHTML = `<p>${esc(nm(a.name))}</p>` + items.map(([i, l, f], k) => `<button role="menuitem" data-k="${k}"${f === 'confirm' ? ' class="danger"' : ''}>${ico(i)}${l}</button>`).join('');
+  m.innerHTML = `<p>${esc(title)}</p>` + items.map(([i, l, , c], k) => `<button role="menuitem" data-k="${k}"${c ? ' class="danger"' : ''}>${ico(i)}${l}</button>`).join('');
   m.hidden = false; m.classList.remove('out'); m.getAnimations().forEach(x => x.cancel());
   const w = m.offsetWidth, h = m.offsetHeight;
   m.style.left = Math.max(8, Math.min(innerWidth - w - 8, x - w)) + 'px';
   m.style.top = Math.max(8, Math.min(innerHeight - h - 8, y - h)) + 'px';
   m.style.transformOrigin = 'bottom right';
   anim(m, [{ opacity: 0, transform: 'scale(.94)' }, { opacity: 1, transform: 'none' }], { duration: FAST, fill: 'none' });
+  const armed = new Set();
   m.onclick = e => {
-    const b = e.target.closest('button'); if (!b) return;
-    const it = items[+b.dataset.k];
-    if (it[2] === 'confirm') { it[2] = () => removeAlbum(a); b.innerHTML = `${ico('trash')}Tap again to remove`; pop(b); return; }
+    const b = e.target.closest('button'); if (!b || lpNow()) return;
+    const k = +b.dataset.k, it = items[k];
+    if (it[3] && !armed.has(k)) { armed.add(k); b.innerHTML = `${ico(it[0])}${it[3]}`; pop(b); return; }
     closeMenu(); it[2]();
   };
   $('button', m).focus({ preventScroll: true });
+}
+function openMenu(a, x, y) {
+  const onPage = S.pages.at(-1)?.id === a.id, ids = () => albumTracks(a).map(t => t.id), n = nm(a.name);
+  showMenu(n, [...onPage ? [] : [['play', 'Play', () => playList(ids(), cfg.shuffle ? null : 0, { k: 'album', id: a.id })]],
+    ['pnext', 'Play next', () => enqueue(ids(), 1, n)],
+    ['queue', 'Add to queue', () => enqueue(ids(), 0, n)],
+    ...onPage ? [] : [[a.liked ? 'heart-on' : 'heart', a.liked ? 'Unlike album' : 'Like album', () => likeAlbum(a)]],
+    [a.pinned ? 'pin-on' : 'pin', a.pinned ? 'Unpin from corner' : 'Pin to corner', () => pin(a)],
+    ['palette', 'Design a cover', () => openCover(a)],
+    ['trash', 'Remove album', () => removeAlbum(a), 'Tap again to remove']], x, y);
+}
+function songMenu(t, x, y) {
+  const a = albumOf(t.id), n = nm(t.title);
+  showMenu(n, [['pnext', 'Play next', () => enqueue([t.id], 1, n)],
+    ['queue', 'Add to queue', () => enqueue([t.id], 0, n)],
+    [t.liked ? 'heart-on' : 'heart', t.liked ? 'Unlike' : 'Like', () => like(t.id)],
+    ...a && S.pages.at(-1)?.id !== a.id ? [['vinyl', 'Go to album', () => openPage({ k: 'album', id: a.id })]] : []], x, y);
 }
 const menuOpen = () => !$('#menu').hidden && !$('#menu').classList.contains('out');
 function closeMenu() { const m = $('#menu'); if (!menuOpen()) return; m.classList.add('out'); anim(m, [{ opacity: 1 }, { opacity: 0 }], { duration: FAST }).finished.then(() => { if (!m.classList.contains('out')) return; m.hidden = true; m.classList.remove('out'); m.getAnimations().forEach(x => x.cancel()); }); }
@@ -1014,7 +1042,7 @@ async function openSheet(html) {
 async function closeSheet() {
   const sh = $('#sheet'), p = $('.panel', sh);
   const h = $('#f-host')?.value.trim(); if (h && h !== cfg.host) setHost(h);
-  S.ced = null;
+  S.ced = null; S.qopen = false;
   if (S.swipeOut) { S.swipeOut = false; sh.hidden = true; still(p, $('.shade', sh)); return; }
   await done([anim($('.shade', sh), [{ opacity: 1 }, { opacity: 0 }]), anim(p, reduce.matches ? [{ opacity: 1 }, { opacity: 0 }] : [{ transform: 'none' }, { transform: 'translateY(100%)' }])]);
   if (S.layers.at(-1) !== 'sheet') sh.hidden = true;
@@ -1123,7 +1151,7 @@ async function runSync(quiet) {
   S.syncing = false; syncBtn(); b.title = 'Sync now'; b.style.removeProperty('--sp');
   if (st()) st().innerHTML = syncText();
 }
-function syncBtn() { const b = $('#syncb'); b.hidden = !synced(); b.classList.toggle('busy', !!S.syncing); b.setAttribute('aria-label', S.syncing ? 'Syncing' : 'Sync now'); }
+function syncBtn() { const b = $('#syncb'); b.hidden = !synced(); b.classList.toggle('busy', !!S.syncing); $('#mini .mtog').classList.toggle('busy', !!S.syncing); b.setAttribute('aria-label', S.syncing ? 'Syncing' : 'Sync now'); }
 // auto sync: soon after a change, and every 10 minutes while open
 function later() { if (!cfg.auto || !synced()) return; clearTimeout(S.later); S.later = setTimeout(() => runSync(true), 20000); }
 setInterval(() => { if (cfg.auto && !document.hidden) runSync(true); }, 600000);
@@ -1131,8 +1159,9 @@ addEventListener('online', () => { if (cfg.auto) runSync(true); });
 
 /* ---------- events ---------- */
 const ACT = {
-  back, mount: () => $('#pickd').click(), settings: () => openSheet(), sync: () => runSync(),
-  liked: () => S.pages.at(-1)?.k === 'liked' ? back() : openPage({ k: 'liked' }),
+  back, mount: () => $('#pickd').click(), settings: () => { tools(false); openSheet(); }, sync: () => runSync(),
+  liked: () => { tools(false); S.pages.at(-1)?.k === 'liked' ? back() : openPage({ k: 'liked' }); },
+  tools: () => tools(), queue: openQueue,
   player: () => playingId() ? openPlayer() : shuffleAll(), toggle, prev, next, likecur: () => like(playingId()), uptime: () => Uptime.open(new Date().getFullYear()),
   shuffle: () => setShuffle(!cfg.shuffle),
   playall: () => { if (S.list.length) playList(S.list, cfg.shuffle ? null : 0, S.pages.at(-1)); },
@@ -1150,9 +1179,13 @@ const ACT = {
   kexport: () => keyForm('export'), kimport: () => $('#pickk').click(), kdoexport: kExport, kdoimport: kImport,
 };
 document.addEventListener('click', e => {
-  if (swipedNow()) return;
+  if (swipedNow() || lpNow()) return;
   const like_ = e.target.closest('[data-like]');
   if (like_) { e.stopPropagation(); return like(like_.dataset.like); }
+  const mo = e.target.closest('[data-more]');
+  if (mo) { const r = mo.getBoundingClientRect(); return songMenu(S.tracks.get(mo.dataset.more), r.right, r.top - 6); }
+  const qrm = e.target.closest('[data-qrm]');
+  if (qrm) return unqueue(+qrm.dataset.qrm);
   const act = e.target.closest('[data-act]');
   if (act) return ACT[act.dataset.act]?.(e);
   const th = e.target.closest('[data-theme-set]');
@@ -1165,25 +1198,29 @@ document.addEventListener('click', e => {
   if (cs && S.ced) { S.ced.g = { ...S.ced.g, s: cs.dataset.cs }; return cedDraw(); }
   const up = e.target.closest('[data-up]');
   if (up) return Uptime.open(+up.dataset.up);
-  if (S.longpress) { S.longpress = false; return; }
   const tile = e.target.closest('.tile[data-a]');
   if (tile) return openPage({ k: 'album', id: tile.dataset.a }, $('.cvw', tile));
+  const qr = e.target.closest('.qrow');
+  if (qr) return start(+qr.dataset.q);
   const row = e.target.closest('.row');
   if (row) { const p = S.pages.at(-1); if (playingId() === row.dataset.t) return openPlayer(); playList(S.list, +row.dataset.i, p); }
 });
-// long-press / right-click on an album cover
+// long-press / right-click on an album cover or a song
 let lp = null;
+const menuFor = (el, x, y) => el.dataset.a ? openMenu(S.albums.get(el.dataset.a), x, y) : songMenu(S.tracks.get(el.dataset.t), x, y);
+const menuEl = t => t.closest('.tile[data-a],.row[data-t]:not(.qrow)');
 document.addEventListener('pointerdown', e => {
-  const tile = e.target.closest('.tile[data-a]'); if (!tile || e.button) return;
-  lp = { x: e.clientX, y: e.clientY, tm: setTimeout(() => { S.longpress = true; navigator.vibrate?.(8); openMenu(S.albums.get(tile.dataset.a), lp.x, lp.y); lp = null; }, 450) };
+  const el = menuEl(e.target); if (!el || e.button) return;
+  lp = { x: e.clientX, y: e.clientY, tm: setTimeout(() => { S.longpress = true; navigator.vibrate?.(8); menuFor(el, lp.x, lp.y); lp = null; }, 450) };
 });
 document.addEventListener('pointermove', e => { if (lp && Math.hypot(e.clientX - lp.x, e.clientY - lp.y) > 8) { clearTimeout(lp.tm); lp = null; } });
-document.addEventListener('pointerup', () => { if (lp) { clearTimeout(lp.tm); lp = null; } });
-document.addEventListener('pointercancel', () => { if (lp) { clearTimeout(lp.tm); lp = null; } });
+// lifting the finger after a long press must not also tap whatever the menu opened under it
+const lpNow = () => Date.now() - (S.lpUp || 0) < 250;
+for (const ev of ['pointerup', 'pointercancel']) document.addEventListener(ev, () => { if (lp) { clearTimeout(lp.tm); lp = null; } if (S.longpress) { S.longpress = false; S.lpUp = Date.now(); } });
 document.addEventListener('contextmenu', e => {
-  const tile = e.target.closest('.tile[data-a]'); if (!tile) return;
+  const el = menuEl(e.target); if (!el) return;
   e.preventDefault(); if (menuOpen()) return;
-  openMenu(S.albums.get(tile.dataset.a), e.clientX, e.clientY);
+  menuFor(el, e.clientX, e.clientY);
 });
 // search: just an icon until you tap it; it folds away again when it's empty and you leave it
 const q = $('#q'), qs = $('#qs');
@@ -1193,8 +1230,12 @@ q.addEventListener('input', () => {
   if (v) { if (top?.k === 'search') { top.q = v; drawPage(); } else openPage({ k: 'search', q: v }); }
   else if (top?.k === 'search') back();
 });
-q.addEventListener('focus', () => qs.classList.add('open'));
+q.addEventListener('focus', () => { qs.classList.add('open'); tools(true); });
 q.addEventListener('blur', () => { if (!q.value) qs.classList.remove('open'); });
+// on phones only the player bar shows; search, Liked, sync and Settings slide up from the button at its end
+const dock = $('#dock');
+function tools(open) { open ??= !dock.classList.contains('tools'); dock.classList.toggle('tools', open); $('#mini .mtog').setAttribute('aria-expanded', open); }
+addEventListener('pointerdown', e => { if (dock.classList.contains('tools') && !e.target.closest('#dock') && !q.value) tools(false); }, true);
 function searchDone() { if (q.value) { q.value = ''; qs.classList.remove('has'); } if (document.activeElement !== q) qs.classList.remove('open'); }
 document.addEventListener('input', e => { if (e.target.id === 'f-ctext' && S.ced) { S.ced.g = { ...S.ced.g, x: e.target.value }; cedDraw(); } });
 // keys

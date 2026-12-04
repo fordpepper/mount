@@ -9,15 +9,17 @@ A music player for your own files. Each folder you mount becomes one album with 
   - The album cover is `cover`/`folder`/`front.jpg` from the folder, otherwise the art embedded in the files, otherwise a generated cover.
   - **Design a cover:** long-press an album (or ⋯ on its page) → Design a cover. Pick one of six generated styles, roll other colours and shapes, and add text if you like. Only the style, a seed and the text are stored, so every device draws the same cover. The album's own cover stays available.
   - Files dropped without a folder go into an album named after their album tag, or "Singles".
-- **Wall order:** pinned albums come first, then the ones you played last. Long-press or right-click a cover to like, pin, redesign or remove it.
-- **Songs:** tap a song to play its album from there. Swipe a song left (or use the heart in the player) to like it; albums have a heart on their page. Liked shows liked albums and songs. The player bar shuffles everything when nothing is playing, and the full player has a shuffle switch.
+- **Wall order:** pinned albums come first, then the ones you played last. Long-press or right-click a cover to play it next, add it to the queue, like, pin, redesign or remove it.
+- **Songs:** tap a song to play its album from there. Long-press or right-click a song (or hover and use ⋯) to **play it next**, **add it to the queue**, like it, or go to its album. Swipe a song right (or use the heart in the player) to like it; albums have a heart on their page. Liked shows liked albums and songs. The player bar shuffles everything when nothing is playing, and the full player has a shuffle switch.
+- **Up next:** the list button in the full player shows the songs to come, the next one lowest. Songs you queued come first, then the rest of the album or list. Tap one to play it, × to take it out. Shuffle keeps your queued songs next.
 - **Quiet by default:** song titles leave out what's in ( ) and [ ]; track numbers, song lengths and artists under albums are off. Settings → Look turns each on, and sets how liked things show: a heart, a soft glow, or nothing.
 - **Covers:** the wall shows album covers; the player shows each song's own embedded cover when it has one.
-- **Back:** one gesture everywhere: pull it down. An album or Liked page by its header, the player, Settings, the cover designer and uptime all follow your finger (or mouse) down and close. The small handle on top of each does the same when clicked. Esc and your device's back work too.
-- **Other gestures:** swipe a song left to like it; swipe the player bar sideways for next/previous and up to open the player; swipe the big cover sideways to skip; swipe uptime cards sideways.
+- **Back:** one gesture everywhere: swipe it away to the left, anywhere on it, so your thumb never has to reach up. Album, Liked and search pages, the player, Up next, Settings, the cover designer and uptime all follow your finger (or mouse) and close. Pulling down works too (a page by its header), and so does the small handle on top, Esc, and your device's back.
+- **Other gestures:** swipe a song right to like it; swipe the player bar sideways for next/previous and up to open the player; tap uptime cards to move between them.
+- **One bar on phones:** only the player bar shows. Its last button (⋯) slides up search, Liked, sync and Settings; a tap anywhere else tucks them away. Wider screens show everything in one bar.
 - **Search:** the magnifier in the bar opens a search field; it folds away again when empty. `/` jumps to it.
 - **Volume:** there is no volume slider; use your device's. Every song is levelled to about -16 LUFS (measured once, in the background), so loud masters don't blast.
-- **Colours:** the whole app, the browser bar and the tab icon take their colours from the song that is playing. While music plays, soft lights in those colours drift behind everything (transforms only, and they stop when the music does, or with reduced motion).
+- **Colours:** the whole app, the browser bar and the tab icon take their colours from the song that is playing. While music plays, a soft light in those colours drifts up from the bottom-right corner (transforms only, and they stop when the music does, or with reduced motion).
 - **Keys:** space plays and pauses, ←/→ seek, `/` searches, Esc goes back.
 
 ## Sync
