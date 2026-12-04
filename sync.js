@@ -2,7 +2,8 @@
 // GitHub sync. Repo layout:
 //   audio/<sha256>.<ext>          content-addressed audio, never conflicts
 //   covers/<album>-320.jpg|-800   album covers
-//   covers/t<hash>-320.jpg|-800   songs' own covers (embedded art), shared by every song with the same picture
+//   covers/t<hash>-320.jpg|-800   songs' own covers (embedded art), shared by every song with the same picture,
+//                                 and pictures picked or uploaded as album covers (albums[].pic)
 //   meta.json                     tracks, albums, devices; merged per record, newest mtime wins
 //   plays/<device>/<year>.jsonl   each device only writes its own files
 const Sync = (() => {
@@ -91,6 +92,7 @@ const Sync = (() => {
     // 3. files down / up
     const liveT = [...S.tracks.values()].filter(t => !t.deleted), liveA = [...S.albums.values()].filter(a => !a.deleted);
     const arts = new Map(); for (const t of liveT) if (t.art) arts.set(t.art, t.title);
+    for (const a of liveA) if (a.pic) arts.set(a.pic, a.name); // pictures chosen or uploaded as album covers
     const want = [...liveA.flatMap(a => coverNames(a).map(n => ['covers', n, a.name])), ...[...arts].flatMap(([h, l]) => [320, 800].map(z => ['covers', `t${h}-${z}.jpg`, l])),
       ...liveT.map(t => ['audio', t.id + '.' + t.ext, t.title])];
     const have = { audio: await DB.names('audio'), covers: await DB.names('covers') };

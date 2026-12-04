@@ -49,6 +49,7 @@ body.dragging{user-select:none;-webkit-user-select:none;cursor:grabbing}
 #aura{position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:0}
 #aura i,#player .bg i{position:absolute;width:90vmax;height:90vmax;border-radius:50%;will-change:transform;animation:drift1 26s ease-in-out infinite alternate paused}
 #aura i{opacity:var(--aura)}
+#aura i{translate:var(--m,0 0);transition:translate 1.2s cubic-bezier(.2,.7,.2,1)}#aura i:nth-child(1){--m:var(--m1)}#aura i:nth-child(2){--m:var(--m2)}
 #aura i,#player .bg i{background:radial-gradient(closest-side,var(--c),color-mix(in oklab,var(--c) 70%,transparent) 22%,color-mix(in oklab,var(--c) 40%,transparent) 45%,color-mix(in oklab,var(--c) 16%,transparent) 68%,color-mix(in oklab,var(--c) 4%,transparent) 86%,transparent)}
 #aura i:nth-child(1){--s:max(160vmin,95vmax);width:var(--s);height:var(--s);right:calc(var(--s) / -2 + 30vmin);bottom:calc(var(--s) / -2 + 10vmin);--c:var(--tint)}
 #aura i:nth-child(2){--s:max(90vmin,55vmax);width:var(--s);height:var(--s);right:calc(var(--s) / -2 + 12vmin);bottom:calc(var(--s) / -2 + 2vmin);--c:var(--tint2);animation-name:drift2;animation-duration:31s;opacity:calc(var(--aura) * .8)}
@@ -141,6 +142,7 @@ body.playing .eq i{animation-play-state:running}
 .row .hb,.row .mb{display:none}
 .mb,.qrm{color:var(--slate);width:40px;height:40px}.mb svg{width:20px;height:20px}.qrm svg{width:18px;height:18px}
 @media (hover:hover){.row .mb{display:grid;visibility:hidden}.row:hover .mb,.row .mb:focus-visible{visibility:visible}}
+[data-dots="1"] .row .mb{display:grid;visibility:visible}
 [data-lk=heart] .row .hb.on{display:grid}
 /* on Liked, every song is liked: no hearts needed there */
 @media (hover:none){[data-lk=heart] .pg-liked .row .hb.on{display:none}}
@@ -297,6 +299,8 @@ section.qsec{flex-direction:column-reverse}.qsec .rows{margin:0 -8px}.qsec .sh{t
 .cst button:active{transform:scale(.94)}
 .cst canvas,.cst .cv{display:block;width:100%;height:100%;border-radius:0}
 .cst [aria-checked=true]{outline:2.5px solid var(--tint);outline-offset:2px}
+.cup{display:grid;place-items:center;border:1.75px dashed var(--line);color:var(--slate)}.cup svg{width:22px;height:22px}.cmine{display:contents}
+.ced .sh{text-align:left;margin:6px 0 -2px}.ced .sh span{font-weight:450;margin-left:4px}
 .crow{display:flex;align-items:flex-end;gap:8px}.crow .fld{flex:1}.crow.off .fld{opacity:.45}
 .ced .acts{justify-content:flex-end}
 
@@ -307,6 +311,11 @@ section.qsec{flex-direction:column-reverse}.qsec .rows{margin:0 -8px}.qsec .sh{t
 #menu button svg{width:20px;height:20px;color:var(--slate)}
 #menu button:focus-visible{background:var(--press);outline:0}
 #menu.out{pointer-events:none}
+/* back to the bottom: shows once a list is scrolled up away from its start */
+#tobot{position:fixed;z-index:6;right:16px;bottom:calc(var(--dock-h,72px) + 14px);width:48px;height:48px;background:var(--raise);color:var(--ink);box-shadow:0 6px 20px -6px #0000008c,0 0 0 1px color-mix(in oklab,var(--line) 60%,transparent);opacity:0;visibility:hidden;transform:translateY(12px) scale(.9);transition:opacity var(--fast) var(--ease),transform var(--move) var(--ease),visibility 0s var(--move)}
+#tobot.on{opacity:1;visibility:visible;transform:none;transition:opacity var(--fast) var(--ease),transform var(--move) var(--ease),visibility 0s}
+#tobot svg{width:22px;height:22px}
+@media (hover:hover){#tobot:hover{background:var(--press)}}
 #menu .danger{color:#D93A3A}#menu .danger svg{color:currentColor}
 #toast{position:fixed;z-index:30;left:0;right:0;margin:0 auto;width:max-content;top:calc(12px + env(safe-area-inset-top));max-width:min(92vw,460px);background:var(--ink);color:var(--bg);padding:11px 16px;border-radius:12px;font-weight:500;font-size:14px;overflow:hidden;pointer-events:none;display:none}
 #toast.show{display:block}

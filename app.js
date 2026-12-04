@@ -1,5 +1,5 @@
 'use strict';
-const VER = '2.4.0';
+const VER = '2.5.0';
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
@@ -11,7 +11,7 @@ const sha = async buf => hex(await crypto.subtle.digest('SHA-256', buf));
 const ua = navigator.userAgent;
 
 // show: what is tucked away until you turn it on in Settings. lk: how liked things look (heart, glow or off)
-const cfg = Object.assign({ theme: 'system', auto: true, shuffle: false, full: false, nums: false, lens: false, wart: false, lk: 'heart' }, JSON.parse(localStorage.getItem('mount') || '{}'));
+const cfg = Object.assign({ theme: 'system', auto: true, shuffle: false, full: false, nums: false, lens: false, wart: false, dots: false, lk: 'heart' }, JSON.parse(localStorage.getItem('mount') || '{}'));
 cfg.dev ||= Math.random().toString(36).slice(2, 10);
 cfg.host ||= /Android/.test(ua) ? 'Phone' : /iPhone|iPad/.test(ua) ? 'iPhone' : /Mac/.test(ua) ? 'Mac' : /Win/.test(ua) ? 'Windows PC' : 'Linux PC';
 const save = () => localStorage.setItem('mount', JSON.stringify(cfg));
@@ -149,12 +149,14 @@ function genURL(g, z) {
   return GEN.get(k);
 }
 const hasCover = a => !!a?.cover && S.cov.has(a.id + '-320.jpg');
+const hasPic = a => !!a?.pic && S.cov.has(`t${a.pic}-320.jpg`);
 const defGen = a => ({ s: STYLES[parseInt(a.id.slice(0, 6), 16) % STYLES.length], n: parseInt(a.id.slice(6, 14), 16) | 0, x: nm(a.name) });
-const effGen = a => a ? a.gen || (hasCover(a) ? null : defGen(a)) : null;
-const albumPal = a => { const g = effGen(a); return g ? genPal(g) : a?.tint ? [a.tint, a.tint2 || shade(a.tint)] : null; };
+const effGen = a => a && !hasPic(a) ? a.gen || (hasCover(a) ? null : defGen(a)) : null;
+const albumPal = a => { if (hasPic(a) && a.ptint) return a.ptint; const g = effGen(a); return g ? genPal(g) : a?.tint ? [a.tint, a.tint2 || shade(a.tint)] : null; };
 const songPal = t => t?.art && t.tint && S.cov.has(`t${t.art}-320.jpg`) ? [t.tint, t.tint2 || shade(t.tint)] : albumPal(albumOf(t?.id));
 const img = (attrs, src, cls) => `<img class="cv ${cls}" ${attrs} src="${src || ''}" alt="" draggable="false">`;
 function cover(a, size, cls = '') {
+  if (hasPic(a)) { const n = `t${a.pic}-${size}.jpg`; return img(`data-cv="${n}"`, S.urls.get(n), cls); }
   const g = effGen(a);
   if (g) return img(`data-g="${a.id}" data-z="${size}"`, GENU.get(genKey(g, size)), cls);
   if (a) { const n = `${a.id}-${size}.jpg`; return img(`data-cv="${n}"`, S.urls.get(n), cls); }
@@ -166,8 +168,9 @@ function songCover(t, size, cls = '') {
   return t?.art && S.cov.has(n) ? img(`data-cv="${n}"`, S.urls.get(n), cls) : cover(albumOf(t?.id), size, cls);
 }
 // the picture itself, for the lock screen and the uptime image
-const coverBlob = async (a, z) => { const g = effGen(a); return g ? (await genURL(g, z)).b : DB.file(`${a.id}-${z}.jpg`, 'covers'); };
-const coverURL = async (a, z) => { const g = effGen(a); return g ? (await genURL(g, z)).u : url(`${a.id}-${z}.jpg`); };
+const coverFile = (a, z) => hasPic(a) ? `t${a.pic}-${z}.jpg` : `${a.id}-${z}.jpg`;
+const coverBlob = async (a, z) => { const g = effGen(a); return g ? (await genURL(g, z)).b : DB.file(coverFile(a, z), 'covers'); };
+const coverURL = async (a, z) => { const g = effGen(a); return g ? (await genURL(g, z)).u : url(coverFile(a, z)); };
 function hydrate(root) {
   for (const im of $$('img[data-cv]', root)) if (!im.getAttribute('src')) url(im.dataset.cv).then(u => { if (u) im.src = u; });
   for (const im of $$('img[data-g]', root)) if (!im.getAttribute('src')) { const g = effGen(S.albums.get(im.dataset.g)); if (g) genURL(g, +im.dataset.z).then(o => { im.src = o.u; }); }
@@ -223,7 +226,7 @@ function renderWall(animate) {
     const b = before.get(t.dataset.a), r = b && t.getBoundingClientRect();
     if (r && (Math.abs(b.left - r.left) > 1 || Math.abs(b.top - r.top) > 1)) anim(t, [{ transform: `translate(${b.left - r.left}px,${b.top - r.top}px)` }, { transform: 'none' }], { fill: 'none' });
   }
-  markPlaying(); idle();
+  markPlaying(); idle(); scrolled();
 }
 // while a page is open the wall fades away and the page floats on the theme; a drag shows it again bit by bit
 function wallPeek(f) {
@@ -279,7 +282,7 @@ function drawPage() {
   pg.className = 'pg-' + p.k;
   pg.innerHTML = `<div class="sc">${pageHTML(p)}</div>`;
   const sc = $('.sc', pg); sc.scrollTop = sc.scrollHeight; // start at the bottom, in every layout
-  hydrate(pg); markPlaying();
+  hydrate(pg); markPlaying(); scrolled();
 }
 function openPage(p, fromEl) {
   const pg = $('#page'), first = !S.pages.length, from = visibleRect(fromEl);
@@ -299,10 +302,11 @@ async function closePage() {
   if (!S.pages.length) { searchDone(); if (S.dirty) { renderWall(); S.dirty = false; } }
   if (swiped) {
     if (S.pages.length) { drawPage(); anim($('.sc', pg), [{ transform: 'translateY(-6%)', opacity: 0 }, { transform: 'none', opacity: 1 }], { fill: 'none' }); return; }
-    pg.hidden = true; pg.innerHTML = ''; w.classList.remove('under'); wallPeek();
+    pg.hidden = true; pg.innerHTML = ''; w.classList.remove('under'); wallPeek(); scrolled();
     return;
   }
   if (S.pages.length) { await done(fade($('.sc', pg), false, 0)); drawPage(); fade($('.sc', pg), true, 0); return; }
+  scrolled();
   const hc = $('.hcv', pg), to = visibleRect(tile);
   w.classList.remove('under');
   const a = fade(pageParts(pg).filter(e => !e.closest('.lbody') || e.matches('.lbody')), false);
@@ -553,9 +557,9 @@ seekEl.addEventListener('input', () => { S.seeking = true; const f = seekEl.valu
 seekEl.addEventListener('change', () => { seek(seekEl.value / 1000 * (au.duration || 0)); S.seeking = false; });
 
 /* ---------- gestures ----------
-   One way back, everywhere: swipe it away to the left, anywhere on it, so the thumb never has to reach up.
-   Pulling it down works too (a page by its header). A song swiped to the right is liked; the player bar skips
-   left and right and opens the player when swiped up. */
+   One way back, everywhere: swipe it away to the left, anywhere on it, so the thumb never has to reach up,
+   or push it up and off the top once it's scrolled to its end. A song swiped to the right is liked; the player
+   bar skips left and right and opens the player when swiped up. */
 const swipedNow = () => Date.now() - (S.swiped || 0) < 350;
 function gesture(el, o) {
   let s = null;
@@ -601,20 +605,20 @@ const tr = (x, y) => `translate(${x}px,${y}px)`;
 // finish a drag: animate from where the finger left it, to the end state
 const fly = (el, from, to, ms = SNAP) => { el.style.transform = el.style.opacity = ''; return anim(el, [from, to], { duration: ms, easing: EASE }); };
 const back_ = el => fly(el, { transform: el.style.transform || 'none', opacity: el.style.opacity || 1 }, { transform: 'none', opacity: 1 }).finished.then(() => still(el));
-const down = (dx, dy) => dy > 0 && dy >= Math.abs(dx);
-// a layer closes when swiped to the left ('x') or pulled down ('y'); w and h: how far it can travel
-const closeAx = (ax, dx, dy) => (ax === 'x' && dx < 0) || (ax === 'y' && dy > 0) ? ax : null;
-const away = (m, dx, dy) => m === 'x' ? tr(Math.min(0, dx), 0) : tr(0, Math.max(0, dy));
-const awayF = (m, dx, dy, w, h) => m === 'x' ? Math.max(0, -dx) / w : Math.max(0, dy) / h;
-const gone = (m, w, h) => m === 'x' ? tr(-w, 0) : tr(0, h);
-const enough = (m, dx, dy, vx, vy, w, h) => m === 'x' ? -dx > w * .22 || (vx < -.5 && -dx > 40) : dy > h * .18 || vy > .5;
+const up = (dx, dy) => dy < 0 && -dy >= Math.abs(dx);
+// a layer closes when swiped to the left ('x') or pushed up ('y'); w and h: how far it can travel
+const closeAx = (ax, dx, dy) => (ax === 'x' && dx < 0) || (ax === 'y' && dy < 0) ? ax : null;
+const away = (m, dx, dy) => m === 'x' ? tr(Math.min(0, dx), 0) : tr(0, Math.min(0, dy));
+const awayF = (m, dx, dy, w, h) => m === 'x' ? Math.max(0, -dx) / w : Math.max(0, -dy) / h;
+const gone = (m, w, h) => m === 'x' ? tr(-w, 0) : tr(0, -h);
+const enough = (m, dx, dy, vx, vy, w, h) => m === 'x' ? -dx > w * .22 || (vx < -.5 && -dx > 40) : -dy > h * .18 || (vy < -.5 && -dy > 40);
 
 gesture($('#page'), {
   skip: '.srow,input',
-  hold: (dx, dy, t) => down(dx, dy) && !!t.closest('.ah'),
+  hold: (dx, dy) => up(dx, dy) && atEnd($('#page .sc')),
   begin(ax, dx, dy, t) {
     if (ax === 'x' && dx > 0) { const r = t.closest('.row'); if (r) { S.grow = r; return 'like'; } return; }
-    if (ax === 'y' && !t.closest('.ah')) return;
+    if (ax === 'y' && !atEnd($('#page .sc'))) return; // pushing up first scrolls; at the end it closes
     const m = closeAx(ax, dx, dy); if (m) still($('#page .sc')); return m;
   },
   move(m, dx, dy) {
@@ -682,10 +686,10 @@ gesture($('#mini .mo'), {
 });
 
 gesture($('#sheet'), {
-  hold: (dx, dy, t) => down(dx, dy) && $('#sheet .panel').scrollTop <= 0 && !t.closest('input'),
+  hold: (dx, dy, t) => up(dx, dy) && atEnd($('#sheet .panel')) && !t.closest('input'),
   begin(ax, dx, dy, t) {
     const p = $('#sheet .panel'), m = closeAx(ax, dx, dy);
-    if (!m || (m === 'y' && p.scrollTop > 0) || t.closest('input')) return;
+    if (!m || (m === 'y' && !atEnd(p)) || t.closest('input')) return;
     still(p, $('#sheet .shade')); return m;
   },
   move(m, dx, dy) { const p = $('#sheet .panel'); p.style.transform = away(m, dx, dy); $('#sheet .shade').style.opacity = 1 - Math.min(1, awayF(m, dx, dy, p.offsetWidth, p.offsetHeight)); },
@@ -698,7 +702,7 @@ gesture($('#sheet'), {
   },
 });
 
-// uptime: tap to move between cards; swipe away or pull down to close, like everything else
+// uptime: tap to move between cards; swipe it away or push it up to close, like everything else
 gesture($('#up'), {
   skip: 'button',
   begin(ax, dx, dy) { const m = closeAx(ax, dx, dy); if (m) still($('#up')); return m; },
@@ -709,6 +713,30 @@ gesture($('#up'), {
     else back_(u);
   },
 });
+
+/* ---------- scrolling ---------- */
+// lists start at the bottom. In a column-reverse list the bottom is scrollTop 0 and up is negative; elsewhere the usual way
+const rev = sc => { const c = getComputedStyle(sc); return c.display === 'flex' && c.flexDirection === 'column-reverse'; };
+const fromEnd = sc => { if (!sc) return 0; const max = sc.scrollHeight - sc.clientHeight; return max < 2 ? 0 : rev(sc) ? -sc.scrollTop : max - sc.scrollTop; };
+const atEnd = sc => fromEnd(sc) < 2;
+const scroller = () => S.pages.length ? $('#page .sc') : $('#wall');
+function toBottom() { const sc = scroller(); sc.scrollTo({ top: rev(sc) ? 0 : sc.scrollHeight, behavior: reduce.matches ? 'auto' : 'smooth' }); }
+// the lights drift with the scroll, each its own way, so the background moves with you
+let scT = 0;
+function scrolled() {
+  if (scT) return;
+  scT = requestAnimationFrame(() => {
+    scT = 0;
+    const d = fromEnd(scroller()), b = $('#tobot'), on = d > 240;
+    if (b.classList.contains('on') !== on) { b.classList.toggle('on', on); b.tabIndex = on ? 0 : -1; }
+    if (reduce.matches) return;
+    const v = Math.min(innerWidth, innerHeight) / 100, au_ = $('#aura').style;
+    au_.setProperty('--m1', `${-Math.sin(d / 800) * 14 * v}px ${Math.sin(d / 600) * 16 * v}px`);
+    au_.setProperty('--m2', `${Math.sin(d / 500) * 18 * v}px ${-Math.sin(d / 700) * 12 * v}px`);
+  });
+}
+document.addEventListener('scroll', e => { if (e.target === $('#wall') || e.target.matches?.('#page .sc')) scrolled(); }, true);
+addEventListener('resize', scrolled);
 
 /* ---------- likes, pins, removal ---------- */
 function like(id) {
@@ -741,8 +769,8 @@ async function removeAlbum(a) {
   await DB.put('tracks', gone);
   const drop = n => { DB.remove(n, 'covers'); S.cov.delete(n); };
   for (const n of [a.id + '-320.jpg', a.id + '-800.jpg']) drop(n);
-  const arts = new Set([...S.tracks.values()].filter(t => !t.deleted).map(t => t.art));
-  for (const h of new Set(gone.map(t => t.art))) if (h && !arts.has(h)) for (const k of [320, 800]) drop(`t${h}-${k}.jpg`);
+  const arts = new Set([...S.tracks.values()].filter(t => !t.deleted).map(t => t.art).concat(liveAlbums().map(x => x.pic)));
+  for (const h of new Set([...gone.map(t => t.art), a.pic])) if (h && !arts.has(h)) for (const k of [320, 800]) drop(`t${h}-${k}.jpg`);
   if (gone.some(t => t.id === playingId())) { au.pause(); }
   reindex(); toast(`Removed “${nm(a.name)}”`); later();
   if (S.pages.at(-1)?.id === a.id) { S.dirty = true; back(); } else renderWall(true);
@@ -775,7 +803,7 @@ function openMenu(a, x, y) {
     ['queue', 'Add to queue', () => enqueue(ids(), 0, n)],
     ...onPage ? [] : [[a.liked ? 'heart-on' : 'heart', a.liked ? 'Unlike album' : 'Like album', () => likeAlbum(a)]],
     [a.pinned ? 'pin-on' : 'pin', a.pinned ? 'Unpin from corner' : 'Pin to corner', () => pin(a)],
-    ['palette', 'Design a cover', () => openCover(a)],
+    ['palette', 'Change cover', () => openCover(a)],
     ['trash', 'Remove album', () => removeAlbum(a), 'Tap again to remove']], x, y);
 }
 function songMenu(t, x, y) {
@@ -994,7 +1022,7 @@ const swc = (id, on, title, sub) => `<label class="sw"><span><b>${title}</b>${su
 const seg = (attr, cur, opts, label) => `<div class="seg" role="radiogroup" aria-label="${label}">${opts.map(([v, l]) => `<button role="radio" aria-checked="${cur === v}" data-${attr}="${v}">${l}</button>`).join('')}</div>`;
 const syncText = () => synced() ? (S.syncing ? 'Syncing…' : `Last synced ${ago(cfg.synced)}. Tap ${ico('sync', 'inl')} in the bar to sync now.`) : 'Keep your music, likes and listening history the same on all your devices.';
 // settings that only change how things look: off by default, so the app starts quiet
-const LOOK = { 'f-full': 'full', 'f-nums': 'nums', 'f-lens': 'lens', 'f-wart': 'wart' };
+const LOOK = { 'f-full': 'full', 'f-nums': 'nums', 'f-lens': 'lens', 'f-wart': 'wart', 'f-dots': 'dots' };
 function sheetHTML() {
   const years = [...new Set(S.plays.map(p => new Date(p.s).getFullYear()))].sort((a, b) => b - a);
   const size = liveAlbums().length, songs = [...S.tracks.values()].filter(t => !t.deleted).length;
@@ -1019,6 +1047,7 @@ function sheetHTML() {
     ${swc('f-nums', cfg.nums, 'Track numbers')}
     ${swc('f-lens', cfg.lens, 'Song lengths')}
     ${swc('f-wart', cfg.wart, 'Artists under albums')}
+    ${swc('f-dots', cfg.dots, 'Menu button on songs', 'A ⋯ beside every song for Play next, Add to queue and more. Without it: long-press the song.')}
   </section>
   <section><h2>${ico('device')}This device</h2>
     <label class="fld"><span>Name, as uptime shows it</span><input id="f-host" value="${esc(cfg.host)}" maxlength="24"></label>
@@ -1054,22 +1083,32 @@ function applyTheme() {
 }
 // redraw everything that shows names, numbers, lengths or likes
 function applyLook() {
-  document.body.dataset.lk = cfg.lk;
+  document.body.dataset.lk = cfg.lk; document.body.dataset.dots = cfg.dots ? 1 : 0;
   for (const b of $$('[data-lk-set]')) b.setAttribute('aria-checked', b.dataset.lkSet === cfg.lk);
   renderWall(); refreshPage();
   const t = S.tracks.get(playingId());
   if (t) { $('#mini .mt b').textContent = nm(t.title); drawPlayer(); }
 }
 
-/* ---------- cover designer ---------- */
+/* ---------- cover designer ----------
+   One sheet for every kind of cover: the album's own, a generated one (style, seed, text), a picture you upload,
+   or the cover of any song in the album. */
+const picBtn = (h, label) => `<button role="radio" data-cs="pic" data-h="${h}" aria-label="${esc(label)}">${img(`data-cv="t${h}-320.jpg"`, S.urls.get(`t${h}-320.jpg`), '')}</button>`;
 function openCover(a) {
   const own = hasCover(a), g = a.gen || (own ? null : defGen(a));
-  S.ced = { a, g: g ? { ...g } : { s: 'orig', n: Math.random() * 2 ** 31 | 0, x: '' } };
+  // the album's songs' own covers, once each
+  const arts = new Map();
+  for (const t of albumTracks(a)) if (t.art && S.cov.has(`t${t.art}-320.jpg`) && !arts.has(t.art)) arts.set(t.art, { label: nm(t.title), pal: t.tint ? [t.tint, t.tint2 || shade(t.tint)] : null });
+  const tints = new Map([...arts].map(([h, v]) => [h, v.pal]));
+  if (a.pic) tints.set(a.pic, a.ptint);
+  S.ced = { a, tints, g: hasPic(a) ? { s: 'pic', h: a.pic, n: g?.n ?? (Math.random() * 2 ** 31 | 0), x: '' } : g ? { ...g } : { s: 'orig', n: Math.random() * 2 ** 31 | 0, x: '' } };
+  const mine = a.pic && !arts.has(a.pic) && hasPic(a);
   openSheet(`<button class="grip" data-act="back" aria-label="Close"></button>
   <section class="ced"><h2>${ico('palette')}Cover</h2>
     <div class="cpv"><canvas width="640" height="640"></canvas></div>
-    <div class="cst" role="radiogroup" aria-label="Style">${own ? `<button role="radio" data-cs="orig" aria-label="The album’s own cover">${cover({ ...a, gen: null }, 320)}</button>` : ''}${STYLES.map(s => `<button role="radio" data-cs="${s}" aria-label="${s[0].toUpperCase() + s.slice(1)}"><canvas width="128" height="128"></canvas></button>`).join('')}</div>
+    <div class="cst" role="radiogroup" aria-label="Cover">${own ? `<button role="radio" data-cs="orig" aria-label="The album’s own cover">${cover({ ...a, gen: null, pic: null }, 320)}</button>` : ''}<button class="cup" data-act="cpick" aria-label="Upload a picture">${ico('upload')}</button><span class="cmine">${mine ? picBtn(a.pic, 'Your picture') : ''}</span>${STYLES.map(s => `<button role="radio" data-cs="${s}" aria-label="${s[0].toUpperCase() + s.slice(1)}"><canvas width="128" height="128"></canvas></button>`).join('')}</div>
     <div class="crow"><label class="fld"><span>Text on the cover</span><input id="f-ctext" maxlength="48" placeholder="None" value="${esc(S.ced.g.x || '')}"></label><button class="ib" data-act="creroll" aria-label="Other colours and shapes">${ico('dice')}</button></div>
+    ${arts.size ? `<h3 class="sh">From the songs <span>${arts.size}</span></h3><div class="cst" role="radiogroup" aria-label="Song covers">${[...arts].map(([h, v]) => picBtn(h, v.label)).join('')}</div>` : ''}
     <div class="acts"><button class="btn pri" data-act="cuse">Use this cover</button></div>
   </section>`);
   hydrate($('#sheet .panel'));
@@ -1079,15 +1118,33 @@ function cedThumbs() {
   for (const c of $$('#sheet [data-cs] canvas')) genDraw(c.getContext('2d'), 128, { s: c.parentElement.dataset.cs, n: S.ced.g.n });
 }
 function cedDraw() {
-  const { a, g } = S.ced, x = $('#sheet .cpv canvas').getContext('2d'), orig = g.s === 'orig';
-  for (const b of $$('#sheet [data-cs]')) b.setAttribute('aria-checked', b.dataset.cs === g.s);
-  $('#f-ctext').disabled = orig; $('.crow').classList.toggle('off', orig);
-  if (!orig) return FONT.then(() => { if (S.ced?.g === g) genDraw(x, 640, g); });
-  url(a.id + '-800.jpg').then(u => { const im = new Image(); im.onload = () => { if (S.ced?.g === g && g.s === 'orig') x.drawImage(im, 0, 0, 640, 640); }; im.src = u; });
+  const { a, g } = S.ced, x = $('#sheet .cpv canvas').getContext('2d'), still_ = g.s === 'orig' || g.s === 'pic';
+  for (const b of $$('#sheet [data-cs]')) b.setAttribute('aria-checked', b.dataset.cs === g.s && (g.s !== 'pic' || b.dataset.h === g.h));
+  $('#f-ctext').disabled = still_; $('.crow').classList.toggle('off', still_);
+  if (!still_) return FONT.then(() => { if (S.ced?.g === g) genDraw(x, 640, g); });
+  url(g.s === 'pic' ? `t${g.h}-800.jpg` : a.id + '-800.jpg').then(u => { const im = new Image(); im.onload = () => { if (S.ced?.g === g) x.drawImage(im, 0, 0, 640, 640); }; im.src = u; });
 }
+// your own picture: cropped square, stored like a song cover (named by its content), shown at once
+async function uploadCover(f) {
+  if (!S.ced || !f) return;
+  if (!/^image\//.test(f.type) && !IMG.test(f.name)) return toast('Pick a picture: JPG, PNG or WebP.');
+  try {
+    const h = (await sha(await f.arrayBuffer())).slice(0, 16), c = await makeCovers(f);
+    await DB.write(`t${h}-320.jpg`, c[320], 'covers'); await DB.write(`t${h}-800.jpg`, c[800], 'covers');
+    S.cov.add(`t${h}-320.jpg`).add(`t${h}-800.jpg`);
+    for (const z of [320, 800]) { const n = `t${h}-${z}.jpg`, old = S.urls.get(n); if (old) URL.revokeObjectURL(old); S.urls.delete(n); }
+    await url(`t${h}-320.jpg`);
+    S.ced.tints.set(h, [c.tint, c.tint2]);
+    const m = $('#sheet .cmine'); if (!m) return;
+    m.innerHTML = picBtn(h, 'Your picture'); hydrate(m);
+    S.ced.g = { ...S.ced.g, s: 'pic', h }; cedDraw();
+  } catch (e) { console.error(e); toast("That picture couldn't be read. Try a JPG or PNG."); }
+}
+$('#pickc').onchange = e => { const f = e.target.files[0]; e.target.value = ''; uploadCover(f); };
 async function useCover() {
-  const { a, g } = S.ced;
-  a.gen = g.s === 'orig' ? null : { s: g.s, n: g.n, x: (g.x || '').trim() };
+  const { a, g, tints } = S.ced;
+  a.gen = g.s === 'orig' || g.s === 'pic' ? null : { s: g.s, n: g.n, x: (g.x || '').trim() };
+  if (g.s === 'pic') { a.pic = g.h; a.ptint = tints.get(g.h) || null; } else { a.pic = null; a.ptint = null; }
   a.mtime = Date.now(); await DB.put('albums', a); later();
   back(); toast('Cover changed');
   if (S.pages.length) { S.dirty = true; refreshPage(); } else renderWall();
@@ -1139,7 +1196,7 @@ async function runSync(quiet) {
     const r = await Sync.run(say, { covers: () => { reindex(); shown(); if (playingId()) nowPlaying(true); } });
     reindex();
     S.cov = await DB.names('covers');
-    for (const a of liveAlbums()) if (hasCover(a)) await url(a.id + '-320.jpg');
+    for (const a of liveAlbums()) if (hasCover(a) || hasPic(a)) await url(coverFile(a, 320));
     // only say "in sync" when every file arrived
     if (r.bad) toast(`${plural(r.bad, 'file')} didn't download. Sync again to get them.`, 0);
     else if (r.down || r.up) toast(`In sync. ${plural(r.down, 'song')} downloaded, ${r.up} uploaded.`);
@@ -1168,7 +1225,7 @@ const ACT = {
   likealbum: () => { const a = S.albums.get(S.pages.at(-1)?.id); if (a) likeAlbum(a); },
   more: e => { const a = S.albums.get(S.pages.at(-1)?.id), r = e.target.closest('button').getBoundingClientRect(); if (a) openMenu(a, r.right, r.top - 6); },
   ghform: () => { const f = $('#ghf'); f.hidden = !f.hidden; if (!f.hidden) { fade(f, true, 8); $('#f-repo').focus(); } },
-  creroll: () => { S.ced.g = { ...S.ced.g, n: Math.random() * 2 ** 31 | 0 }; if (S.ced.g.s === 'orig') S.ced.g.s = STYLES[0]; cedThumbs(); cedDraw(); },
+  creroll: () => { S.ced.g = { ...S.ced.g, n: Math.random() * 2 ** 31 | 0 }; if (S.ced.g.s === 'orig' || S.ced.g.s === 'pic') S.ced.g.s = STYLES[0]; cedThumbs(); cedDraw(); },
   cuse: useCover,
   qclear: () => { q.value = ''; q.dispatchEvent(new Event('input')); q.focus(); },
   savegh: () => {
@@ -1176,6 +1233,7 @@ const ACT = {
     $('.panel').innerHTML = sheetHTML(); syncBtn(); idle(); if (!S.pages.length) renderWall();
     if (synced()) runSync(); else toast('Saved');
   },
+  tobottom: toBottom, cpick: () => $('#pickc').click(),
   kexport: () => keyForm('export'), kimport: () => $('#pickk').click(), kdoexport: kExport, kdoimport: kImport,
 };
 document.addEventListener('click', e => {
@@ -1195,7 +1253,7 @@ document.addEventListener('click', e => {
   if (e.target.id === 'f-auto') { cfg.auto = e.target.checked; save(); if (cfg.auto) runSync(true); return; }
   if (LOOK[e.target.id]) { cfg[LOOK[e.target.id]] = e.target.checked; save(); return applyLook(); }
   const cs = e.target.closest('[data-cs]');
-  if (cs && S.ced) { S.ced.g = { ...S.ced.g, s: cs.dataset.cs }; return cedDraw(); }
+  if (cs && S.ced) { S.ced.g = { ...S.ced.g, s: cs.dataset.cs, h: cs.dataset.h }; return cedDraw(); }
   const up = e.target.closest('[data-up]');
   if (up) return Uptime.open(+up.dataset.up);
   const tile = e.target.closest('.tile[data-a]');
@@ -1269,8 +1327,9 @@ document.addEventListener('keydown', e => {
   if (!S.devs[cfg.dev]) setHost(cfg.host);
   reindex();
   S.cov = await DB.names('covers');
-  document.body.dataset.lk = cfg.lk;
-  await Promise.all(liveAlbums().map(a => effGen(a) ? genURL(effGen(a), 320) : url(a.id + '-320.jpg')));
+  document.body.dataset.lk = cfg.lk; document.body.dataset.dots = cfg.dots ? 1 : 0;
+  navigator.storage?.persist?.(); // ask the browser to keep the app and the music, offline
+  await Promise.all(liveAlbums().map(a => effGen(a) ? genURL(effGen(a), 320) : url(coverFile(a, 320))));
   renderWall(); syncBtn(); paintShuffle();
   new ResizeObserver(() => document.documentElement.style.setProperty('--dock-h', $('#dock').offsetHeight + 'px')).observe($('#dock'));
   applyVol();
